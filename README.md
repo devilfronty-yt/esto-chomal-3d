@@ -33,3 +33,4 @@
 
 ## Running Locally
 Serve the root directory over any static HTTP server (e.g., `npx serve .` or `python3 -m http.server 8080`) and open `index.html` in a browser.
+Cloudflare private repository auto-deployment verification.
