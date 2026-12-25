@@ -1,0 +1,60 @@
+# Chomal Isto 3D - Royal Rosewood, Brushed Gold & Crystal Inlay 5x5 Board
+units("m")
+
+# 1. Outer Rosewood Frame & Brushed Gold Rim + Gold Grout Bed
+gold_outer = box(6.28, 6.28, 0.42, at=(0, 0, 0.0))
+  | cut(box(6.08, 6.08, 0.48, at=(0, 0, 0.0)))
+  | mat("brushed_gold", color=(0.82, 0.65, 0.30), metallic=0.65, roughness=0.26)
+
+wood_frame = box(6.08, 6.08, 0.38, at=(0, 0, 0.0))
+  | cut(box(5.06, 5.06, 0.46, at=(0, 0, 0.0)))
+  | mat("royal_wood", color=(0.24, 0.11, 0.06), metallic=0.06, roughness=0.36)
+
+gold_inner_bezel = box(5.26, 5.26, 0.06, at=(0, 0, 0.21))
+  | cut(box(5.04, 5.04, 0.10, at=(0, 0, 0.21)))
+  | mat("brushed_gold", color=(0.82, 0.65, 0.30), metallic=0.65, roughness=0.26)
+
+gold_bed = box(5.06, 5.06, 0.16, at=(0, 0, 0.12))
+  | mat("brushed_gold", color=(0.74, 0.57, 0.24), metallic=0.60, roughness=0.30)
+
+# 2. 4 Corner Brass Studs on Frame
+corner_studs = add([cyl(0.14, 0.06, segs=20, at=(sx, sy, 0.21)) for (sx, sy) in [(-2.78, 2.78), (2.78, 2.78), (-2.78, -2.78), (2.78, -2.78)]])
+  | mat("brushed_gold", color=(0.84, 0.68, 0.32), metallic=0.70, roughness=0.22)
+
+# 3. 5x5 Beveled Tiles (r in 0..4, c in 0..4 -> x = c - 2, y = 2 - r)
+def wood_tile(r, c) = box(0.90, 0.90, 0.12, at=(c - 2, 2 - r, 0.25))
+  | bevel(vertical, 0.08, segs=2)
+  | bevel(top_rim, 0.02, segs=1)
+  | mat("teak_tile", color=(0.36, 0.17, 0.08), metallic=0.04, roughness=0.32)
+
+def home_tile(r, c, rc, gc, bc, mname) = box(0.90, 0.90, 0.14, at=(c - 2, 2 - r, 0.26))
+  | bevel(vertical, 0.08, segs=2)
+  | bevel(top_rim, 0.02, segs=1)
+  | mat(mname, color=(rc, gc, bc), metallic=0.06, roughness=0.14)
+
+normal_coords = [
+  (0,0),(0,1),(0,3),(0,4),
+  (1,0),(1,1),(1,2),(1,3),(1,4),
+  (2,1),(2,3),
+  (3,0),(3,1),(3,2),(3,3),(3,4),
+  (4,0),(4,1),(4,3),(4,4)
+]
+tiles_normal = add([wood_tile(r, c) for (r, c) in normal_coords]) | mat("teak_tile", color=(0.36, 0.17, 0.08), metallic=0.04, roughness=0.32)
+
+# 4 Colored Home Squares: Bottom(4,2)=Red, Right(2,4)=Green, Top(0,2)=Yellow, Left(2,0)=Blue
+tile_red    = home_tile(4, 2, 0.78, 0.10, 0.14, "home_red")
+tile_green  = home_tile(2, 4, 0.08, 0.56, 0.24, "home_green")
+tile_yellow = home_tile(0, 2, 0.88, 0.62, 0.08, "home_yellow")
+tile_blue   = home_tile(2, 0, 0.10, 0.36, 0.80, "home_blue")
+
+# Center Goal Square (2,2) + 3D Crystal Lotus
+tile_center = box(0.92, 0.92, 0.15, at=(0, 0, 0.265))
+  | bevel(vertical, 0.08, segs=2)
+  | mat("center_gold", color=(0.86, 0.70, 0.32), metallic=0.72, roughness=0.22)
+
+lotus_petals = add([
+    cone(0.14, 0.02, 0.24, segs=8, at=(0.18 * cos(i * pi / 4), 0.18 * sin(i * pi / 4), 0.40), rot=(32 * sin(i * pi / 4), -32 * cos(i * pi / 4), 0))
+    for i in range(8)
+  ])
+  | add(sphere(0.11, segs=16, at=(0, 0, 0.41)))
+  | mat("crystal_lotus", color=(0.94, 0.35, 0.68), metallic=0.08, roughness=0.10)

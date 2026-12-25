@@ -1,0 +1,11 @@
+{
+  "manifest_version": 1,
+  "id": "com.antigem.chomal.isto",
+  "name": "ચોમલ ઈસ્ટો 3D",
+  "version": "1.0.0",
+  "version_code": 1000000,
+  "description": "Royal Gujarati Heritage 3D Chomal Isto (Ahmedabad Baji) with 3D physics cowries, Smart AI & Pass-and-Play",
+  "entry": "index.html",
+  "icon": "icon.png",
+  "theme_color": "#5D2906"
+}

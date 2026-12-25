@@ -1,0 +1,12 @@
+# Realistic 3D Pearl-Shell Cowrie (Kodi)
+units("m")
+
+shell_dome = sphere(0.24, segs=28, rings=16)
+  | scale(1.35, 0.92, 0.68)
+  | cut(box(0.80, 0.60, 0.40, at=(0, 0, -0.22)))
+  | cut(box(0.42, 0.055, 0.12, at=(0, 0, 0.01)))
+  | mat("cowrie_pearl", color=(0.97, 0.94, 0.86), metallic=0.06, roughness=0.14)
+
+mouth_rim = box(0.44, 0.09, 0.03, at=(0, 0, -0.01))
+  | bevel(vertical, 0.02, segs=1)
+  | mat("cowrie_mouth", color=(0.55, 0.38, 0.24), metallic=0.04, roughness=0.45)

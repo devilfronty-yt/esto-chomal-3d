@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="gu">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>ચોમલ ઈસ્ટો 3D — Chomal Isto 3D</title>
+  <link rel="icon" type="image/png" href="icon.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="site-shell" class="site-shell">
+    <!-- Future Website Header Slot (disabled until needed) -->
+    <header id="site-header" class="site-header-slot" hidden></header>
+
+    <!-- Primary Game Container -->
+    <main id="game-container" class="game-container">
+      <div id="app" class="isto-root">
+    <!-- 3D WebGL Canvas -->
+    <canvas id="game-canvas"></canvas>
+
+    <!-- Top Heritage HUD -->
+    <header class="hud-top">
+      <div class="hud-brand">
+        <span class="brand-emblem">🪷</span>
+        <div class="brand-text">
+          <div class="brand-title" data-i18n="appTitle">ચોમલ ઈસ્ટો 3D</div>
+          <div class="brand-sub" data-i18n="appSubtitle">રોયલ 3D કોડી ગેમ</div>
+        </div>
+      </div>
+      <div class="hud-actions">
+        <button id="btn-lang" class="hud-chip" title="Language">ગુ / EN</button>
+        <button id="btn-test-bomb" class="hud-icon-btn" aria-label="Test Bomb">🧨</button>
+        <button id="btn-music" class="hud-icon-btn" aria-label="Music">🎵</button>
+        <button id="btn-rot-lock" class="hud-icon-btn" aria-label="Lock Rotation">🔓</button>
+        <button id="btn-sound" class="hud-icon-btn" aria-label="Sound">🔊</button>
+        <button id="btn-rules" class="hud-icon-btn" aria-label="Rules">📜</button>
+        <button id="btn-menu" class="hud-icon-btn" aria-label="Menu">⚙️</button>
+      </div>
+    </header>
+
+    <!-- 4-Side Turn-Specific Throw Buttons (Only active player's button shows & shakes!) -->
+    <button id="btn-throw-0" class="side-throw-btn side-0 hidden" data-player="0">
+      <span class="throw-cowrie-icon">🐚</span>
+      <span data-i18n="throwCowries">કોડી ફેંકો</span>
+    </button>
+    <button id="btn-throw-1" class="side-throw-btn side-1 hidden" data-player="1">
+      <span class="throw-cowrie-icon">🐚</span>
+      <span data-i18n="throwCowries">કોડી ફેંકો</span>
+    </button>
+    <button id="btn-throw-2" class="side-throw-btn side-2 hidden" data-player="2">
+      <span class="throw-cowrie-icon">🐚</span>
+      <span data-i18n="throwCowries">કોડી ફેંકો</span>
+    </button>
+    <button id="btn-throw-3" class="side-throw-btn side-3 hidden" data-player="3">
+      <span class="throw-cowrie-icon">🐚</span>
+      <span data-i18n="throwCowries">કોડી ફેંકો</span>
+    </button>
+
+    <!-- Center Toast / Event Banner -->
+    <div id="toast-banner" class="toast-banner hidden"></div>
+
+    <!-- Bottom Controls (Compact Turn Info + Optional Pair Move Toggle) -->
+    <footer id="hud-bottom" class="hud-bottom hidden">
+      <button id="btn-pair-mode" class="pair-mode-btn hidden"></button>
+      <div class="turn-card">
+        <div class="turn-dot" id="turn-dot"></div>
+        <div class="turn-info">
+          <div class="turn-player" id="turn-player">—</div>
+          <div class="turn-hint" id="turn-hint">—</div>
+        </div>
+        <div class="roll-badge hidden" id="roll-badge">
+          <span class="roll-num" id="roll-num">0</span>
+          <span class="roll-label" id="roll-label"></span>
+        </div>
+      </div>
+    </footer>
+
+    <!-- Stage 1: Devilfronty's + Chomal Isto 3D + 4 Falling Cowrie Physics Splash -->
+    <div id="splash-screen" class="splash-screen">
+      <canvas id="splash-canvas" class="splash-canvas"></canvas>
+    </div>
+
+    <!-- Stage 2: Royal 3D-Lit Loading Screen (1.6s) -->
+    <div id="loading-screen" class="loading-screen hidden">
+      <div class="loading-bg-grid"></div>
+      <div class="loading-spotlight"></div>
+      <div class="loading-stage-card">
+        <canvas id="loading-3d-canvas" class="loading-3d-canvas"></canvas>
+        <div class="loading-logo" data-i18n="appTitle">ચોમલ ઈસ્ટો 3D</div>
+        <div class="loading-tagline" data-i18n="appSubtitle">રોયલ 3D કોડી ગેમ</div>
+      </div>
+      <div class="loading-bar-wrap">
+        <div class="loading-bar-fill" id="loading-bar-fill"></div>
+      </div>
+      <div class="loading-pct" id="loading-pct">Loading 0%</div>
+    </div>
+
+    <!-- Stage 3: Royal Arcade Lobby (No Login, Ludo-King style 3D Beveled UI) -->
+    <div id="setup-modal" class="modal-backdrop royal-lobby-bg hidden">
+      <div class="lobby-bg-floor"></div>
+      <div class="lobby-shell">
+        <div class="lobby-topbar">
+          <div class="lobby-badge-chip">🪷 <span data-i18n="appSubtitle">રોયલ 3D કોડી ગેમ</span></div>
+          <div class="lobby-top-btns">
+            <button id="btn-lobby-lang" class="hud-chip">ગુ / EN</button>
+            <button id="btn-lobby-music" class="hud-icon-btn" aria-label="Lobby Music">🎵</button>
+          </div>
+        </div>
+
+        <div class="lobby-hero">
+          <div class="hero-crown">👑</div>
+          <h1 class="lobby-title" data-i18n="appTitle">ચોમલ ઈસ્ટો 3D</h1>
+          <p class="lobby-sub" data-i18n="setupTagline">પરંપરાગત ગુજરાતી પાસા અને કોડીની રોયલ 3D રમત</p>
+          <div class="lobby-pawns-row">
+            <span>🔴</span><span>🟢</span><span>🐚</span><span>🟡</span><span>🔵</span>
+          </div>
+        </div>
+
+        <div class="lobby-panel">
+          <div class="setup-section">
+            <label class="setup-label" data-i18n="gameMode">રમતનો પ્રકાર</label>
+            <div class="arcade-mode-grid" id="mode-group">
+              <button class="arcade-btn arcade-blue active" data-mode="ai" data-i18n="modeAi">🤖 AI સામે</button>
+              <button class="arcade-btn arcade-gold" data-mode="local" data-i18n="modeLocal">👥 મિત્રો સાથે</button>
+            </div>
+          </div>
+
+          <div class="setup-section">
+            <label class="setup-label" data-i18n="playerCount">ખેલાડીઓની સંખ્યા</label>
+            <div class="seg-group" id="count-group">
+              <button class="seg-btn" data-count="2">2P</button>
+              <button class="seg-btn" data-count="3">3P</button>
+              <button class="seg-btn active" data-count="4">4P</button>
+            </div>
+          </div>
+
+          <div class="setup-section toggles-section">
+            <label class="toggle-row">
+              <span>
+                <strong data-i18n="captureRuleTitle">🔒 કાપ્યા પછી જ અંદર (Classic)</strong>
+                <small data-i18n="captureRuleDesc">વિરોધીની 1 કુકરી કાપ્યા પછી અંદરનો રસ્તો ખુલે</small>
+              </span>
+              <input type="checkbox" id="opt-capture-gate" checked>
+            </label>
+            <label class="toggle-row">
+              <span>
+                <strong data-i18n="twistRuleTitle">✨ મસાલા પાવર ટાઈલ્સ</strong>
+                <small data-i18n="twistRuleDesc">બોર્ડ પર 🛡️ રક્ષા કવચ અને ⚡ 2× બૂસ્ટ ખાના</small>
+              </span>
+              <input type="checkbox" id="opt-power-tiles" checked>
+            </label>
+          </div>
+
+          <button id="btn-start" class="arcade-play-btn" data-i18n="startGame">રમત શરૂ કરો</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Rules Modal -->
+    <div id="rules-modal" class="modal-backdrop hidden">
+      <div class="heritage-card rules-card">
+        <div class="modal-head">
+          <h2 data-i18n="rulesTitle">📜 ચોમલ ઈસ્ટોના નિયમો</h2>
+          <button id="btn-close-rules" class="close-x">✕</button>
+        </div>
+        <div class="rules-body" id="rules-body"></div>
+      </div>
+    </div>
+
+    <!-- Victory & Sindari Bomb Celebration Modal -->
+    <div id="win-modal" class="modal-backdrop hidden">
+      <div id="blast-flash" class="blast-flash hidden"></div>
+      <div class="heritage-card win-card">
+        <!-- Stage 1: Sindari Bomb Fuse -->
+        <div id="bomb-stage" class="bomb-stage hidden">
+          <div class="bomb-svg-wrap">
+            <svg viewBox="0 0 180 180" class="sindari-svg">
+              <!-- Fuse wick -->
+              <path id="fuse-path" d="M 90 54 Q 112 24 138 22" fill="none" stroke="#c89d54" stroke-width="6" stroke-linecap="round"/>
+              <!-- Burning spark -->
+              <g id="fuse-spark" class="fuse-spark">
+                <circle cx="138" cy="22" r="10" fill="#ff9800" opacity="0.85"/>
+                <circle cx="138" cy="22" r="5" fill="#fff59d"/>
+              </g>
+              <!-- Green Sutli/Sindari Bomb body -->
+              <polygon points="90,46 146,150 34,150" fill="#2e7d32" stroke="#1b5e20" stroke-width="4" stroke-linejoin="round"/>
+              <!-- Twine criss-cross lines -->
+              <line x1="65" y1="92" x2="128" y2="120" stroke="#81c784" stroke-width="4" opacity="0.85"/>
+              <line x1="115" y1="92" x2="52" y2="120" stroke="#81c784" stroke-width="4" opacity="0.85"/>
+              <line x1="50" y1="122" x2="136" y2="146" stroke="#a5d6a7" stroke-width="4" opacity="0.85"/>
+              <line x1="130" y1="122" x2="44" y2="146" stroke="#a5d6a7" stroke-width="4" opacity="0.85"/>
+              <rect x="81" y="42" width="18" height="12" rx="3" fill="#d4a238"/>
+            </svg>
+          </div>
+          <div class="bomb-text" data-i18n="bombLighting">🧨 સીંદરી બોમ્બની વાટ સળગી રહી છે...</div>
+        </div>
+
+        <!-- Stage 2: Podium (1st, 2nd, 3rd) -->
+        <div id="podium-stage" class="podium-stage hidden">
+          <div class="win-crown">👑</div>
+          <h2 id="win-title">—</h2>
+          <p id="win-desc">—</p>
+          <div id="podium-list" class="podium-list"></div>
+          <button id="btn-play-again" class="primary-heritage-btn" data-i18n="playAgain">ફરી રમો</button>
+        </div>
+      </div>
+    </div>
+  </div>
+    </main>
+
+    <!-- Future Ad Placement & Footer Slots (disabled; no ads loaded) -->
+    <aside id="ad-slot-container" class="ad-slot-container" data-ad-slot="footer" hidden></aside>
+    <footer id="site-footer" class="site-footer-slot" hidden></footer>
+  </div>
+
+  <script src="lib/three.min.js"></script>
+  <script src="lib/fflate.min.js"></script>
+  <script src="lib/FBXLoader.js"></script>
+  <script src="lib/GLTFLoader.js"></script>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
