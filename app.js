@@ -121,8 +121,16 @@ function showToast(msg, ms = 2000) {
   toastTimer = setTimeout(() => el.toast.classList.add('hidden'), ms);
 }
 
+function onlineSeatName(playerIndex) {
+  if (!onlineMode || !onlineRoomSnapshot?.state?.playerSeats) return "";
+  const seatPlayerId = onlineRoomSnapshot.state.playerSeats[playerIndex];
+  const rosterPlayer = (onlineRoomSnapshot.players || []).find((player) => player.player_id === seatPlayerId);
+  return String(rosterPlayer?.display_name || "").trim().slice(0, 20);
+}
+
 function playerName(p, idx) {
   const colorName = STRINGS[lang].colors[p.id];
+  if (onlineMode) return `${onlineSeatName(p.id) || `${t('player')} ${idx + 1}`} (${colorName})`;
   if (config.mode === 'ai') {
     return idx === 0 ? `${t('you')} (${colorName})` : `${t('ai')} ${idx} (${colorName})`;
   }
@@ -163,7 +171,9 @@ for (const [pid, btn] of Object.entries(el.sideThrowBtns)) {
     const gateLabel = rankIdx >= 0
       ? medals[rankIdx] || `#${rankIdx + 1}`
       : (config.captureGate ? (p.hasCaptured ? '🔓' : '🔒') : '🔓');
-    const shortName = config.mode === 'ai' ? (i === 0 ? t('you') : `AI ${i}`) : `P${i + 1}`;
+    const shortName = onlineMode
+      ? (onlineSeatName(p.id) || `P${i + 1}`).slice(0, 10)
+      : (config.mode === 'ai' ? (i === 0 ? t('you') : `AI ${i}`) : `P${i + 1}`);
     return {
       id: p.id,
       hex: def.hex,
