@@ -3,6 +3,7 @@ import { sound } from './js/audio.js';
 import { ChomalGame, PLAYER_DEFS } from './js/game-logic.js';
 import { Scene3D } from './js/scene-3d.js';
 import { Intro3D } from './js/intro-3d.js';
+import { ChomalMultiplayerClient } from './multiplayer/client.js';
 
 const AG = window.AntiGem;
 
@@ -11,6 +12,10 @@ let config = { mode: 'ai', playerCount: 4, captureGate: true, powerTiles: true }
 let game = null;
 let toastTimer = null;
 let pairMode = false;
+let onlineMode = false;
+let onlineClient = null;
+let onlinePlayerId = null;
+let onlineRoomSnapshot = null;
 
 const el = {
   hudBottom: document.getElementById('hud-bottom'),
@@ -55,7 +60,21 @@ const el = {
   btnPlayAgain: document.getElementById('btn-play-again'),
   btnCloseRules: document.getElementById('btn-close-rules'),
   optCaptureGate: document.getElementById('opt-capture-gate'),
-  optPowerTiles: document.getElementById('opt-power-tiles')
+  optPowerTiles: document.getElementById('opt-power-tiles'),
+  onlineToggle: document.getElementById('btn-online-toggle'),
+  onlinePanel: document.getElementById('online-panel'),
+  onlineApiBase: document.getElementById('online-api-base'),
+  onlinePlayerName: document.getElementById('online-player-name'),
+  onlineRoomCode: document.getElementById('online-room-code'),
+  onlineStatus: document.getElementById('online-room-status'),
+  onlineLobby: document.getElementById('online-room-lobby'),
+  onlineRoomCodeDisplay: document.getElementById('online-room-code-display'),
+  onlinePlayerList: document.getElementById('online-player-list'),
+  btnCreateRoom: document.getElementById('btn-create-room'),
+  btnJoinRoom: document.getElementById('btn-join-room'),
+  btnOnlineReady: document.getElementById('btn-online-ready'),
+  btnOnlineStart: document.getElementById('btn-online-start'),
+  btnOnlineLeave: document.getElementById('btn-online-leave')
 };
 
 const scene3d = new Scene3D(
@@ -115,7 +134,7 @@ function updateHUD() {
   el.turnDot.style.background = pDef.hex;
   el.turnPlayer.textContent = playerName(cp, cpIdx);
 
-  const canThrowHuman = game.phase === 'THROW' && !cp.isAI;
+  const canThrowHuman = game.phase === 'THROW' && !cp.isAI && (!onlineMode || onlineRoomSnapshot?.state?.playerSeats?.[cp.id] === onlinePlayerId);
 for (const [pid, btn] of Object.entries(el.sideThrowBtns)) {
     const isThisTurn = canThrowHuman && Number(pid) === cp.id;
     btn.classList.toggle('hidden', !isThisTurn);
@@ -356,6 +375,145 @@ function maybeRunAI() {
   }
 }
 
+function setOnlineStatus(message) {
+  if (el.onlineStatus) el.onlineStatus.textContent = message;
+}
+
+function renderOnlineLobby(snapshot) {
+  if (!snapshot || !el.onlineLobby) return;
+  onlineRoomSnapshot = snapshot;
+  el.onlineLobby.classList.remove('hidden');
+  el.onlineRoomCodeDisplay.textContent = snapshot.roomCode || "------";
+  el.onlinePlayerList.replaceChildren();
+  const players = snapshot.players || [];
+  players.forEach((player, index) => {
+    const row = document.createElement('div');
+    row.className = 'online-player-row';
+    const name = document.createElement('span');
+    name.textContent = `${player.display_name}${index === 0 ? ' · HOST' : ''}`;
+    const state = document.createElement('span');
+    state.className = player.ready ? 'ready' : 'waiting';
+    state.textContent = player.ready ? 'READY' : 'WAITING';
+    row.append(name, state);
+    el.onlinePlayerList.append(row);
+  });
+  const me = players.find((player) => player.player_id === onlinePlayerId);
+  const isHost = players[0]?.player_id === onlinePlayerId;
+  el.btnOnlineReady.textContent = me?.ready ? "Cancel Ready" : "I'm Ready";
+  el.btnOnlineStart.classList.toggle('hidden', !isHost);
+  el.btnOnlineStart.disabled = players.length < 2 || players.some((player) => !player.ready);
+  if (snapshot.status !== 'LOBBY' && snapshot.state?.game) {
+    setOnlineStatus(`Game status: ${snapshot.status}`);
+  } else {
+    setOnlineStatus(`${players.length}/${snapshot.playerLimit} players connected. All players must be ready before the host starts.`);
+  }
+}
+
+async function syncOnlineGame(packet) {
+  const snapshot = packet.snapshot;
+  if (!snapshot?.state?.game) return;
+  const event = packet.event;
+  if (event?.type === 'rolled' && event.roll?.faces) {
+    await scene3d.animateCowrieThrow(event.roll.faces);
+  }
+  if (event?.type === 'moved' && event.result) {
+    const move = event.result;
+    const movingPlayer = game?.players.find((p) => p.id === game.currentPlayer.id);
+    if (movingPlayer && Array.isArray(move.movedIds)) {
+      await Promise.all(move.movedIds.map((id) => scene3d.animateTokenHop(movingPlayer.id, id, move.fromStep, move.toStep)));
+    }
+    scene3d.hideCowries();
+  }
+  onlineRoomSnapshot = snapshot;
+  game = ChomalGame.fromJSON(snapshot.state.game);
+  config.mode = 'online';
+  scene3d.refreshPowerTiles(game.powerTiles);
+  scene3d.syncTokens(game);
+  scene3d.updateTokenPositions(game);
+  scene3d.setHighlights(-1, []);
+  el.setupModal.classList.add('hidden');
+  el.hudBottom.classList.remove('hidden');
+  updateHUD();
+  if (game.phase === 'MOVE' && onlineRoomSnapshot.state.playerSeats?.[game.currentPlayer.id] === onlinePlayerId) {
+    const valid = game.getValidTokens();
+    const pairs = game.getPairTokens();
+    scene3d.setHighlights(game.currentPlayer.id, valid.length ? valid.map((token) => token.id) : pairs.map((token) => token.id));
+    if (!valid.length && pairs.length) {
+      pairMode = true;
+      el.btnPairMode.classList.remove('hidden');
+      el.btnPairMode.classList.add('active');
+      el.btnPairMode.textContent = t('pairMoveOn').replace('{n}', game.currentRoll / 2);
+    } else if (pairs.length) {
+      el.btnPairMode.classList.remove('hidden');
+      el.btnPairMode.classList.remove('active');
+      el.btnPairMode.textContent = t('pairMoveOff').replace('{n}', game.currentRoll / 2);
+    } else {
+      el.btnPairMode.classList.add('hidden');
+    }
+  } else {
+    el.btnPairMode.classList.add('hidden');
+  }
+  if (game.phase === 'WON') triggerBombCelebration();
+}
+
+function attachOnlineClient(client) {
+  onlineClient = client;
+  client.addEventListener('connected', () => setOnlineStatus('Connected. Authenticating player...'));
+  client.addEventListener('authenticated', (event) => {
+    const packet = event.detail;
+    onlinePlayerId = packet.playerId;
+    renderOnlineLobby(packet.snapshot);
+    setOnlineStatus('Connected to room. Mark yourself ready when everyone has joined.');
+  });
+  client.addEventListener('lobby_update', (event) => renderOnlineLobby(event.detail.snapshot));
+  client.addEventListener('game_started', (event) => syncOnlineGame(event.detail));
+  client.addEventListener('game_state', (event) => syncOnlineGame(event.detail));
+  client.addEventListener('error', (event) => setOnlineStatus(event.detail.message || event.detail.code || 'Server error'));
+  client.addEventListener('connectionerror', () => setOnlineStatus('Connection error. Check the Worker URL and try again.'));
+  client.addEventListener('disconnected', (event) => {
+    if (!event.detail.intentional) setOnlineStatus('Disconnected. Reconnect is not yet automatic; rejoin using your room code.');
+  });
+  client.connect();
+}
+
+async function enterOnlineRoom(roomCode, create = false) {
+  const apiBase = el.onlineApiBase.value.trim();
+  const displayName = el.onlinePlayerName.value.trim().slice(0, 20) || 'Guest';
+  if (!apiBase) throw new Error('Enter the deployed Multiplayer Worker URL first.');
+  if (!/^https:\/\//i.test(apiBase)) throw new Error('Worker URL must start with https://');
+  setOnlineStatus(create ? 'Creating room...' : 'Joining room...');
+  let code = roomCode;
+  if (create) {
+    const room = await ChomalMultiplayerClient.createRoom(apiBase, { playerCount: config.playerCount });
+    code = room.roomCode;
+  }
+  const joined = await ChomalMultiplayerClient.joinRoom(apiBase, code.toUpperCase(), displayName);
+  if (onlineClient) onlineClient.disconnect();
+  onlineMode = true;
+  onlinePlayerId = joined.playerId;
+  onlineRoomSnapshot = null;
+  el.onlineRoomCode.value = joined.roomCode;
+  el.onlineRoomCodeDisplay.textContent = joined.roomCode;
+  const client = new ChomalMultiplayerClient({ apiBase, roomCode: joined.roomCode, playerId: joined.playerId, token: joined.token });
+  attachOnlineClient(client);
+  setOnlineStatus('Joining room and connecting WebSocket...');
+}
+
+function leaveOnlineRoom() {
+  if (onlineClient) onlineClient.disconnect();
+  onlineClient = null;
+  onlinePlayerId = null;
+  onlineRoomSnapshot = null;
+  onlineMode = false;
+  game = null;
+  pairMode = false;
+  el.onlineLobby.classList.add('hidden');
+  el.hudBottom.classList.add('hidden');
+  el.setupModal.classList.remove('hidden');
+  setOnlineStatus('Left room. Local AI and Pass-and-Play remain available.');
+  scene3d.setHighlights(-1, []);
+}
+
 // Setup UI Listeners
 document.querySelectorAll('#mode-group .arcade-btn').forEach((btn) => {
   btn.addEventListener('click', () => {
@@ -372,6 +530,35 @@ document.querySelectorAll('#count-group .seg-btn').forEach((btn) => {
     btn.classList.add('active');
     config.playerCount = Number(btn.dataset.count);
   });
+});
+
+el.onlineToggle?.addEventListener('click', () => {
+  el.onlinePanel.classList.toggle('hidden');
+});
+el.btnCreateRoom?.addEventListener('click', async () => {
+  try { await enterOnlineRoom('', true); }
+  catch (error) { setOnlineStatus(error.message); }
+});
+el.btnJoinRoom?.addEventListener('click', async () => {
+  try {
+    const code = el.onlineRoomCode.value.trim().toUpperCase();
+    if (!/^[A-Z0-9]{6}$/.test(code)) throw new Error('Enter a valid 6-character room code.');
+    await enterOnlineRoom(code, false);
+  } catch (error) { setOnlineStatus(error.message); }
+});
+el.btnOnlineReady?.addEventListener('click', () => {
+  try {
+    const me = onlineRoomSnapshot?.players?.find((player) => player.player_id === onlinePlayerId);
+    onlineClient.setReady(!me?.ready);
+  } catch (error) { setOnlineStatus(error.message); }
+});
+el.btnOnlineStart?.addEventListener('click', () => {
+  try { onlineClient.startGame(); }
+  catch (error) { setOnlineStatus(error.message); }
+});
+el.btnOnlineLeave?.addEventListener('click', leaveOnlineRoom);
+el.onlineRoomCode?.addEventListener('input', () => {
+  el.onlineRoomCode.value = el.onlineRoomCode.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
 });
 
 el.btnStart.addEventListener('click', () => {
