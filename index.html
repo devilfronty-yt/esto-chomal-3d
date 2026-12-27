@@ -154,6 +154,8 @@
           <section class="account-entry" aria-label="Player account">
             <button id="btn-account-toggle" class="online-toggle-btn account-toggle" type="button">👤 Player Login / Profile</button>
             <div id="account-panel" class="account-panel hidden">
+                            <label class="setup-label" for="online-api-base">Multiplayer / Account Server URL</label>
+              <input id="online-api-base" class="online-input" type="url" inputmode="url" placeholder="https://your-worker.workers.dev" autocomplete="url">
               <div id="account-auth-view">
                 <p class="account-intro">Sign in to keep your player identity, avatar and stats across devices. Guest play is still available.</p>
                 <label class="setup-label" for="account-google-client-id">Google Web Client ID</label>
@@ -193,8 +195,6 @@
           <div class="online-entry">
             <button id="btn-online-toggle" class="online-toggle-btn" type="button">🌐 Online Multiplayer</button>
             <div id="online-panel" class="online-panel hidden">
-              <label class="setup-label" for="online-api-base">Multiplayer Server URL</label>
-              <input id="online-api-base" class="online-input" type="url" inputmode="url" placeholder="https://your-worker.workers.dev" autocomplete="url">
               <label class="setup-label" for="online-player-name">Your display name</label>
               <input id="online-player-name" class="online-input" maxlength="20" value="Guest" autocomplete="nickname">
               <div class="online-actions">
