@@ -13,9 +13,6 @@
       "migrations_dir": "migrations"
     }
   ],
-  "r2_buckets": [
-    { "binding": "AVATARS", "bucket_name": "esto-chomal-avatars-local" }
-  ],
   "durable_objects": {
     "bindings": [
       { "name": "GAME_ROOMS", "class_name": "GameRoom" }
