@@ -356,7 +356,6 @@ export class GameRoom extends DurableObject {
     const players = this.ctx.storage.sql.exec("SELECT player_id, display_name, ready FROM players ORDER BY joined_at").toArray();
     if (players.length < 2) return { ok: false, code: "NEED_AT_LEAST_TWO_PLAYERS" };
     if (players[0].player_id !== requesterId) return { ok: false, code: "HOST_ONLY" };
-    if (players.some((p) => !p.ready)) return { ok: false, code: "ALL_PLAYERS_MUST_BE_READY" };
     const count = players.length;
     const random = () => {
       const bytes = new Uint32Array(1);
