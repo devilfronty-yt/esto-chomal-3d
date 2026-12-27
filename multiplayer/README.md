@@ -96,3 +96,93 @@ The R2 bucket must exist before deployment. The D1 migration creates `users`, `s
 - Configure a restrictive Google OAuth consent screen and authorized origins.
 - Keep the D1 database ID and bucket names environment-specific; never commit API tokens or service credentials.
 - Profile photo upload is limited by MIME type, file signature and 3 MB size; add malware scanning and image re-encoding before a large public launch.
+
+
+# Android Termux local multiplayer test
+
+This test runs the Worker locally on the Android device. It does **not** deploy to Cloudflare and does not touch the production Pages site or `main` branch.
+
+## Requirements
+
+- Android with Termux (prefer the F-Droid/GitHub Termux build).
+- The repository checked out locally at branch `multiplayer-dev`.
+- Two independent browser contexts. Chrome + Firefox is easiest; two Chrome tabs may share session storage and are not a reliable two-player test.
+
+## 1. Install tools in Termux
+
+From the repository root:
+
+```bash
+pkg update -y
+pkg upgrade -y
+pkg install -y git nodejs-lts python
+node --version
+npm --version
+```
+
+If you have not cloned the private repository yet, use your authenticated GitHub access to download/clone it. Do not paste a GitHub token into chat or commit it into the repository.
+
+## 2. Install Wrangler locally
+
+```bash
+cd esto-chomal-3d/multiplayer/worker
+npm install --save-dev wrangler
+```
+
+This creates local npm metadata in your checkout. It does not deploy anything.
+
+## 3. Initialize local D1 schema
+
+```bash
+npx wrangler d1 migrations apply esto-chomal-accounts-local --local --config wrangler.local.jsonc
+```
+
+The local configuration uses a dummy D1 ID only as a local binding identifier. It is not a real Cloudflare database ID.
+
+## 4. Start the local Worker
+
+Keep this Termux session running:
+
+```bash
+npx wrangler dev --local --ip 127.0.0.1 --port 8787 --config wrangler.local.jsonc
+```
+
+Check the health endpoint from a second Termux session:
+
+```bash
+curl http://127.0.0.1:8787/health
+```
+
+Expected shape: `{"ok":true,"service":"esto-chomal-multiplayer","version":2}`.
+
+## 5. Serve the game locally
+
+Open a second Termux session and run from the repository root:
+
+```bash
+cd esto-chomal-3d
+python -m http.server 4173 --bind 127.0.0.1
+```
+
+Open `http://127.0.0.1:4173/` in Chrome. In the game's account/multiplayer settings, set the shared Worker URL to:
+
+```
+http://127.0.0.1:8787
+```
+
+Use a separate browser app/profile for Player 2, open the same local game URL, and join the same room code. If the browser refuses the local HTTP/WebSocket connection, stop: do not switch to the production Worker. Report the exact console/network error so the local origin and secure-context behavior can be adjusted.
+
+## 6. What this validates
+
+- Local Worker startup and `/health`.
+- Room create/join and 2-player lobby behavior.
+- WebSocket connection and lobby broadcasts.
+- Game actions and server-authoritative state synchronization, subject to the app's current implementation.
+
+## Important limitations
+
+- D1 and R2 data are local emulation data and can be reset; this is not Cloudflare production storage.
+- Google sign-in is not configured in this local profile. Test guest rooms first; email/password can be tested after confirming local D1 migrations work.
+- A single Android device with two browser apps is a functional smoke test, not a true network/device latency test. It does not prove cross-device behavior.
+- Do not run `wrangler deploy`, `wrangler d1 migrations apply ... --remote`, or edit `wrangler.jsonc` for this test.
+- The production `main` branch and live Pages site remain untouched.
