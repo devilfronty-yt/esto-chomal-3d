@@ -20,10 +20,10 @@ export class ChomalMultiplayerClient extends EventTarget {
     return data;
   }
 
-  static async joinRoom(apiBase, roomCode, displayName) {
+  static async joinRoom(apiBase, roomCode, displayName, sessionToken = "") {
     const response = await fetch(`${apiBase.replace(/\/$/, "")}/api/rooms/${encodeURIComponent(roomCode)}/join`, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", ...(sessionToken ? { authorization: `Bearer ${sessionToken}` } : {}) },
       body: JSON.stringify({ displayName })
     });
     const data = await response.json();
