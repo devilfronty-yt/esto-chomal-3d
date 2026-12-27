@@ -245,7 +245,7 @@ export default {
       const result = await stub.fetch("https://room.internal/join", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ displayName, account: accountUser ? { userId: accountUser.id, avatarKey: accountUser.avatar_key, avatarPreset: accountUser.avatar_preset } : null })
+        body: JSON.stringify({ displayName, account: accountUser ? { userId: accountUser.id, avatarKey: null, avatarPreset: accountUser.avatar_preset } : null })
       });
       return new Response(result.body, { status: result.status, headers: { ...JSON_HEADERS, ...cors } });
     }
