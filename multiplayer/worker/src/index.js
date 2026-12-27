@@ -5,6 +5,75 @@ const JSON_HEADERS = { "content-type": "application/json; charset=utf-8", "cache
 const ROOM_CODE = /^[A-Z0-9]{6}$/;
 const MAX_PLAYERS = 4;
 
+const SESSION_DAYS = 30;
+const PASSWORD_ITERATIONS = 210000;
+const AVATAR_MAX_BYTES = 3 * 1024 * 1024;
+const GOOGLE_JWKS_URL = "https://www.googleapis.com/oauth2/v3/certs";
+let googleKeysCache = null;
+let googleKeysExpiry = 0;
+
+function b64urlDecode(value) {
+  const normalized = value.replace(/-/g, "+").replace(/_/g, "/");
+  const binary = atob(normalized.padEnd(Math.ceil(normalized.length / 4) * 4, "="));
+  return Uint8Array.from(binary, (c) => c.charCodeAt(0));
+}
+function b64urlEncode(bytes) {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
+}
+async function hmacSign(value, secret) {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return b64urlEncode(new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(value))));
+}
+async function hashPassword(password, salt) {
+  const material = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", salt: b64urlDecode(salt), iterations: PASSWORD_ITERATIONS, hash: "SHA-256" }, material, 256);
+  return b64urlEncode(new Uint8Array(bits));
+}
+async function verifyGoogleCredential(token, clientId) {
+  if (!clientId || typeof token !== "string" || token.length > 10000) throw new Error("GOOGLE_LOGIN_NOT_CONFIGURED");
+  const parts = token.split(".");
+  if (parts.length !== 3) throw new Error("INVALID_GOOGLE_CREDENTIAL");
+  const header = JSON.parse(new TextDecoder().decode(b64urlDecode(parts[0])));
+  const claims = JSON.parse(new TextDecoder().decode(b64urlDecode(parts[1])));
+  if (header.alg !== "RS256" || !header.kid) throw new Error("INVALID_GOOGLE_CREDENTIAL");
+  if (claims.iss !== "https://accounts.google.com" && claims.iss !== "accounts.google.com") throw new Error("INVALID_GOOGLE_ISSUER");
+  if (claims.aud !== clientId || !claims.email || claims.email_verified !== true || claims.exp * 1000 <= Date.now()) throw new Error("INVALID_GOOGLE_CLAIMS");
+  if (!googleKeysCache || googleKeysExpiry < Date.now()) {
+    const response = await fetch(GOOGLE_JWKS_URL);
+    if (!response.ok) throw new Error("GOOGLE_KEYS_UNAVAILABLE");
+    const body = await response.json();
+    googleKeysCache = body.keys || [];
+    googleKeysExpiry = Date.now() + 5 * 60 * 1000;
+  }
+  const jwk = googleKeysCache.find((key) => key.kid === header.kid && key.use === "sig");
+  if (!jwk) throw new Error("GOOGLE_SIGNING_KEY_NOT_FOUND");
+  const publicKey = await crypto.subtle.importKey("jwk", jwk, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["verify"]);
+  const valid = await crypto.subtle.verify("RSASSA-PKCS1-v1_5", publicKey, b64urlDecode(parts[2]), new TextEncoder().encode(parts[0] + "." + parts[1]));
+  if (!valid) throw new Error("INVALID_GOOGLE_SIGNATURE");
+  return { email: claims.email.toLowerCase(), name: String(claims.name || claims.given_name || "Player").slice(0, 40), googleSub: claims.sub, picture: claims.picture || null };
+}
+async function issueSession(env, userId) {
+  const raw = randomHex(32);
+  const tokenHash = await sha256(raw);
+  const expiresAt = Date.now() + SESSION_DAYS * 86400000;
+  await env.DB.prepare("INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)").bind(tokenHash, userId, expiresAt, Date.now()).run();
+  return { token: raw, expiresAt };
+}
+async function getSession(request, env) {
+  const header = request.headers.get("Authorization") || "";
+  const token = header.startsWith("Bearer ") ? header.slice(7) : "";
+  if (!token || token.length > 256) return null;
+  const tokenHash = await sha256(token);
+  const row = await env.DB.prepare("SELECT u.id, u.email, u.display_name, u.avatar_key, u.avatar_preset, u.created_at FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>?").bind(tokenHash, Date.now()).first();
+  return row || null;
+}
+function publicProfile(row) {
+  return { id: row.id, email: row.email, displayName: row.display_name, avatarKey: row.avatar_key || null, avatarPreset: row.avatar_preset || "avatar-01", createdAt: row.created_at };
+}
+
+
 function json(data, status = 200, headers = {}) {
   return new Response(JSON.stringify(data), { status, headers: { ...JSON_HEADERS, ...headers } });
 }
@@ -37,7 +106,106 @@ export default {
     const url = new URL(request.url);
     const cors = corsHeaders(request, env);
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
-    if (url.pathname === "/health" && request.method === "GET") return json({ ok: true, service: "esto-chomal-multiplayer", version: 1 }, 200, cors);
+    if (url.pathname === "/health" && request.method === "GET") return json({ ok: true, service: "esto-chomal-multiplayer", version: 2 }, 200, cors);
+
+    if (request.method === "POST" && url.pathname === "/api/auth/register") {
+      if (!env.DB) return json({ error: "AUTH_DATABASE_NOT_CONFIGURED" }, 503, cors);
+      const body = await request.json().catch(() => null);
+      const email = String(body?.email || "").trim().toLowerCase();
+      const password = String(body?.password || "");
+      const displayName = String(body?.displayName || "").trim().slice(0, 24);
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || password.length < 10 || password.length > 128 || !displayName) return json({ error: "INVALID_REGISTRATION" }, 400, cors);
+      const existing = await env.DB.prepare("SELECT id FROM users WHERE email=?").bind(email).first();
+      if (existing) return json({ error: "EMAIL_ALREADY_REGISTERED" }, 409, cors);
+      const userId = randomHex(16), salt = randomHex(16);
+      const passwordHash = await hashPassword(password, b64urlEncode(new TextEncoder().encode(salt)));
+      await env.DB.prepare("INSERT INTO users (id,email,display_name,password_hash,password_salt,avatar_preset,created_at) VALUES (?,?,?,?,?,'avatar-01',?)").bind(userId,email,displayName,passwordHash,b64urlEncode(new TextEncoder().encode(salt)),Date.now()).run();
+      const session = await issueSession(env,userId);
+      return json({ profile: { id:userId,email,displayName,avatarKey:null,avatarPreset:"avatar-01",createdAt:Date.now() }, ...session },201,cors);
+    }
+
+    if (request.method === "POST" && url.pathname === "/api/auth/login") {
+      if (!env.DB) return json({ error: "AUTH_DATABASE_NOT_CONFIGURED" },503,cors);
+      const body = await request.json().catch(()=>null);
+      const email=String(body?.email||"").trim().toLowerCase(), password=String(body?.password||"");
+      const row=await env.DB.prepare("SELECT * FROM users WHERE email=?").bind(email).first();
+      const candidate=row ? await hashPassword(password,row.password_salt) : "";
+      if(!row || candidate!==row.password_hash) return json({error:"INVALID_CREDENTIALS"},401,cors);
+      const session=await issueSession(env,row.id);
+      return json({profile:publicProfile(row),...session},200,cors);
+    }
+
+    if (request.method === "POST" && url.pathname === "/api/auth/google") {
+      if (!env.DB) return json({ error: "AUTH_DATABASE_NOT_CONFIGURED" },503,cors);
+      try {
+        const body=await request.json().catch(()=>null);
+        const identity=await verifyGoogleCredential(body?.credential,env.GOOGLE_CLIENT_ID);
+        let row=await env.DB.prepare("SELECT * FROM users WHERE google_sub=? OR email=?").bind(identity.googleSub,identity.email).first();
+        if(row && row.google_sub && row.google_sub!==identity.googleSub) return json({error:"GOOGLE_ACCOUNT_CONFLICT"},409,cors);
+        if(!row) {
+          const userId=randomHex(16);
+          await env.DB.prepare("INSERT INTO users (id,email,display_name,google_sub,avatar_preset,created_at) VALUES (?,?,?,?,?,?)").bind(userId,identity.email,identity.name,identity.googleSub,"avatar-01",Date.now()).run();
+          row=await env.DB.prepare("SELECT * FROM users WHERE id=?").bind(userId).first();
+        } else if(!row.google_sub) {
+          await env.DB.prepare("UPDATE users SET google_sub=? WHERE id=?").bind(identity.googleSub,row.id).run();
+          row.google_sub=identity.googleSub;
+        }
+        const session=await issueSession(env,row.id);
+        return json({profile:publicProfile(row),...session},200,cors);
+      } catch(error) { return json({error:error.message||"GOOGLE_LOGIN_FAILED"},401,cors); }
+    }
+
+    if (request.method === "GET" && url.pathname === "/api/profile/me") {
+      const user=await getSession(request,env);
+      if(!user) return json({error:"UNAUTHORIZED"},401,cors);
+      return json({profile:publicProfile(user)},200,cors);
+    }
+
+    if (request.method === "PATCH" && url.pathname === "/api/profile/me") {
+      const user=await getSession(request,env);
+      if(!user) return json({error:"UNAUTHORIZED"},401,cors);
+      const body=await request.json().catch(()=>null);
+      const name=body?.displayName===undefined?user.display_name:String(body.displayName).trim().slice(0,24);
+      const preset=body?.avatarPreset===undefined?user.avatar_preset:String(body.avatarPreset);
+      if(!name || !/^avatar-(0[1-9]|1[0-2])$/.test(preset)) return json({error:"INVALID_PROFILE"},400,cors);
+      await env.DB.prepare("UPDATE users SET display_name=?,avatar_preset=? WHERE id=?").bind(name,preset,user.id).run();
+      const updated=await env.DB.prepare("SELECT * FROM users WHERE id=?").bind(user.id).first();
+      return json({profile:publicProfile(updated)},200,cors);
+    }
+
+    if (request.method === "POST" && url.pathname === "/api/profile/avatar") {
+      const user=await getSession(request,env);
+      if(!user) return json({error:"UNAUTHORIZED"},401,cors);
+      if(!env.AVATARS) return json({error:"AVATAR_STORAGE_NOT_CONFIGURED"},503,cors);
+      const type=request.headers.get("content-type")||"";
+      const ext=({"image/jpeg":"jpg","image/png":"png","image/webp":"webp"})[type];
+      if(!ext) return json({error:"UNSUPPORTED_IMAGE_TYPE"},415,cors);
+      const data=await request.arrayBuffer();
+      if(data.byteLength<16 || data.byteLength>AVATAR_MAX_BYTES) return json({error:"AVATAR_SIZE_LIMIT"},413,cors);
+      const bytes=new Uint8Array(data);
+      const valid=ext==="jpg" ? bytes[0]===0xff&&bytes[1]===0xd8 : ext==="png" ? bytes[0]===0x89&&bytes[1]===0x50&&bytes[2]===0x4e&&bytes[3]===0x47 : bytes[0]===0x52&&bytes[1]===0x49&&bytes[2]===0x46&&bytes[3]===0x46&&String.fromCharCode(...bytes.slice(8,12))==="WEBP";
+      if(!valid) return json({error:"INVALID_IMAGE_FILE"},400,cors);
+      const key=user.id+"/"+randomHex(12)+"."+ext;
+      await env.AVATARS.put(key,data,{httpMetadata:{contentType:type}});
+      await env.DB.prepare("UPDATE users SET avatar_key=? WHERE id=?").bind(key,user.id).run();
+      return json({avatarKey:key},201,cors);
+    }
+
+    if (request.method === "GET" && url.pathname.startsWith("/api/profile/avatar/")) {
+      const key=url.pathname.slice("/api/profile/avatar/".length);
+      if(!env.AVATARS || !key || key.includes("..")) return json({error:"AVATAR_NOT_FOUND"},404,cors);
+      const object=await env.AVATARS.get(key);
+      if(!object) return json({error:"AVATAR_NOT_FOUND"},404,cors);
+      return new Response(object.body,{headers:{...cors,"content-type":object.httpMetadata?.contentType||"application/octet-stream","cache-control":"public, max-age=86400","x-content-type-options":"nosniff"}});
+    }
+
+    if (request.method === "POST" && url.pathname === "/api/auth/logout") {
+      const header=request.headers.get("Authorization")||"";
+      const token=header.startsWith("Bearer ")?header.slice(7):"";
+      if(token && env.DB) await env.DB.prepare("DELETE FROM sessions WHERE token_hash=?").bind(await sha256(token)).run();
+      return json({ok:true},200,cors);
+    }
+
 
     if (request.method === "POST" && url.pathname === "/api/rooms") {
       const body = await request.json().catch(() => null);
