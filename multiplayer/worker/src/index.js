@@ -228,10 +228,11 @@ export default {
       const displayName = String(body?.displayName || "Guest").trim().slice(0, 20);
       if (!displayName) return json({ error: "INVALID_DISPLAY_NAME" }, 400, cors);
       const stub = env.GAME_ROOMS.getByName(roomCode);
+      const accountUser = await getSession(request, env);
       const result = await stub.fetch("https://room.internal/join", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ displayName })
+        body: JSON.stringify({ displayName, account: accountUser ? { userId: accountUser.id, avatarKey: accountUser.avatar_key, avatarPreset: accountUser.avatar_preset } : null })
       });
       return new Response(result.body, { status: result.status, headers: { ...JSON_HEADERS, ...cors } });
     }
@@ -275,7 +276,10 @@ export class GameRoom extends DurableObject {
           display_name TEXT NOT NULL,
           token_hash TEXT NOT NULL UNIQUE,
           joined_at INTEGER NOT NULL,
-          ready INTEGER NOT NULL DEFAULT 0
+          ready INTEGER NOT NULL DEFAULT 0,
+          user_id TEXT,
+          avatar_key TEXT,
+          avatar_preset TEXT NOT NULL DEFAULT 'avatar-01'
         );
       `);
     });
@@ -301,7 +305,7 @@ export class GameRoom extends DurableObject {
     return json({ roomCode, playerLimit: playerCount, status: "LOBBY" }, 201);
   }
 
-  async join({ displayName }) {
+  async join({ displayName, account = null }) {
     const room = this.ctx.storage.sql.exec("SELECT player_limit, status FROM room WHERE id = 1").toArray()[0];
     if (!room) return json({ error: "ROOM_NOT_FOUND" }, 404);
     if (room.status !== "LOBBY") return json({ error: "ROOM_ALREADY_STARTED" }, 409);
@@ -311,8 +315,8 @@ export class GameRoom extends DurableObject {
     const token = randomHex(24);
     const tokenHash = await sha256(token);
     this.ctx.storage.sql.exec(
-      "INSERT INTO players (player_id, display_name, token_hash, joined_at, ready) VALUES (?, ?, ?, ?, 0)",
-      playerId, displayName, tokenHash, Date.now()
+      "INSERT INTO players (player_id, display_name, token_hash, joined_at, ready, user_id, avatar_key, avatar_preset) VALUES (?, ?, ?, ?, 0, ?, ?, ?)",
+      playerId, displayName, tokenHash, Date.now(), account?.userId || null, account?.avatarKey || null, account?.avatarPreset || "avatar-01"
     );
     this.broadcast({ type: "lobby_update", snapshot: this.snapshotData() });
     return json({ roomCode: this.roomCode(), playerId, displayName, token, note: "Store this token securely; it is required to reconnect." }, 201);
@@ -418,7 +422,7 @@ export class GameRoom extends DurableObject {
   snapshotData() {
     const room = this.ctx.storage.sql.exec("SELECT code, player_limit, status, created_at, state_json FROM room WHERE id = 1").toArray()[0];
     if (!room) return null;
-    const players = this.ctx.storage.sql.exec("SELECT player_id, display_name, joined_at, ready FROM players ORDER BY joined_at").toArray();
+    const players = this.ctx.storage.sql.exec("SELECT player_id, display_name, joined_at, ready, user_id, avatar_key, avatar_preset FROM players ORDER BY joined_at").toArray();
     return { roomCode: room.code, playerLimit: room.player_limit, status: room.status, createdAt: room.created_at, players, state: JSON.parse(room.state_json) };
   }
 
