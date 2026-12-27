@@ -96,7 +96,7 @@ function corsHeaders(request, env) {
   const origin = request.headers.get("Origin");
   const allowed = (env.ALLOWED_ORIGINS || "").split(",").map((v) => v.trim()).filter(Boolean);
   if (origin && allowed.includes(origin)) {
-    return { "access-control-allow-origin": origin, "access-control-allow-methods": "GET,POST,OPTIONS", "access-control-allow-headers": "content-type", "vary": "Origin" };
+    return { "access-control-allow-origin": origin, "access-control-allow-methods": "GET,POST,OPTIONS", "access-control-allow-headers": "content-type,authorization", "vary": "Origin" };
   }
   return {};
 }
@@ -180,6 +180,8 @@ export default {
       const type=request.headers.get("content-type")||"";
       const ext=({"image/jpeg":"jpg","image/png":"png","image/webp":"webp"})[type];
       if(!ext) return json({error:"UNSUPPORTED_IMAGE_TYPE"},415,cors);
+      const declaredSize=Number(request.headers.get("content-length")||0);
+      if(declaredSize>AVATAR_MAX_BYTES) return json({error:"AVATAR_SIZE_LIMIT"},413,cors);
       const data=await request.arrayBuffer();
       if(data.byteLength<16 || data.byteLength>AVATAR_MAX_BYTES) return json({error:"AVATAR_SIZE_LIMIT"},413,cors);
       const bytes=new Uint8Array(data);
