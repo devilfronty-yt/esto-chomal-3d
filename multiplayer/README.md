@@ -11,6 +11,8 @@ This directory is an isolated Cloudflare Worker + Durable Object backend. It is 
 - Hibernatable WebSocket connections.
 - Authenticated lobby snapshots and ready-state updates.
 - Server-authoritative start, cowrie roll and legal token-move validation using the existing `ChomalGame` rules module.
+- Browser lobby controls for creating/joining rooms, readiness, host start and live player roster.
+- Browser client synchronization for authoritative roll and move snapshots.
 - Game state is persisted in the room Durable Object and broadcast after each accepted action.
 
 ## Endpoints
@@ -42,4 +44,16 @@ Bind a SQLite-backed Durable Object namespace named `GAME_ROOMS` to the exported
 
 ## Critical integration note
 
-The backend imports the shared `js/game-logic.js` module and uses it as the authoritative rules engine. The current UI is not connected to the multiplayer backend yet; do not present online play as available until the frontend client, reconnect flow, server tests and deployment are complete.
+The backend imports the shared `js/game-logic.js` module and uses it as the authoritative rules engine. The UI has an opt-in Online Multiplayer panel. Enter the deployed Worker URL in the panel before creating or joining a room. Online play remains unavailable on the live site until the Worker is deployed and the complete cross-device flow is tested.
+
+## Deploy to a separate staging Worker
+
+From `multiplayer/worker/` run:
+
+```bash
+npx wrangler deploy
+```
+
+The first deploy creates the SQLite-backed `GameRoom` Durable Object class using migration `v1`. Confirm the exact production game origin in `ALLOWED_ORIGINS` before deployment. The browser lobby requires the resulting `https://...workers.dev` URL in its Server URL field.
+
+Do not change the existing Pages project or merge this branch into `main` until the two-device acceptance tests pass.
