@@ -17,6 +17,8 @@ let onlineMode = false;
 let onlineClient = null;
 let onlinePlayerId = null;
 let onlineRoomSnapshot = null;
+let onlineAutoRollKey = null;
+let onlineAutoRollTimer = null;
 
 const el = {
   hudBottom: document.getElementById('hud-bottom'),
@@ -135,7 +137,7 @@ function updateHUD() {
   el.turnDot.style.background = pDef.hex;
   el.turnPlayer.textContent = playerName(cp, cpIdx);
 
-  const canThrowHuman = game.phase === 'THROW' && !cp.isAI && (!onlineMode || onlineRoomSnapshot?.state?.playerSeats?.[cp.id] === onlinePlayerId);
+  const canThrowHuman = game.phase === 'THROW' && !cp.isAI && !onlineMode;
 for (const [pid, btn] of Object.entries(el.sideThrowBtns)) {
     const isThisTurn = canThrowHuman && Number(pid) === cp.id;
     btn.classList.toggle('hidden', !isThisTurn);
@@ -471,6 +473,28 @@ async function syncOnlineGame(packet) {
     el.btnPairMode.classList.add('hidden');
   }
   if (game.phase === 'WON') triggerBombCelebration();
+  scheduleOnlineAutoRoll();
+}
+
+function scheduleOnlineAutoRoll() {
+  if (!onlineMode || !game || game.phase !== 'THROW' || !onlineClient || !onlineRoomSnapshot?.state?.playerSeats) return;
+  const activeSeat = onlineRoomSnapshot.state.playerSeats[game.currentPlayer.id];
+  if (!activeSeat || activeSeat !== onlinePlayerId) return;
+  const revision = Number(onlineRoomSnapshot.state.revision || 0);
+  const key = `${revision}:${game.turnIdx}:${activeSeat}`;
+  if (onlineAutoRollKey === key) return;
+  onlineAutoRollKey = key;
+  clearTimeout(onlineAutoRollTimer);
+  onlineAutoRollTimer = setTimeout(() => {
+    if (!onlineMode || !game || game.phase !== 'THROW' || !onlineClient) return;
+    try {
+      onlineClient.roll();
+      setOnlineStatus('ડાઇસ આપમેળે રોલ થઈ રહ્યો છે…');
+    } catch (error) {
+      onlineAutoRollKey = null;
+      setOnlineStatus(error.message || 'AUTO_ROLL_FAILED');
+    }
+  }, 500);
 }
 
 function attachOnlineClient(client) {
@@ -485,9 +509,14 @@ function attachOnlineClient(client) {
   client.addEventListener('lobby_update', (event) => renderOnlineLobby(event.detail.snapshot));
   client.addEventListener('game_started', (event) => syncOnlineGame(event.detail));
   client.addEventListener('game_state', (event) => syncOnlineGame(event.detail));
-  client.addEventListener('error', (event) => setOnlineStatus(event.detail.message || event.detail.code || 'Server error'));
+  client.addEventListener('error', (event) => {
+    onlineAutoRollKey = null;
+    setOnlineStatus(event.detail.message || event.detail.code || 'Server error');
+  });
   client.addEventListener('connectionerror', () => setOnlineStatus('Connection error. Check the Worker URL and try again.'));
   client.addEventListener('disconnected', (event) => {
+    clearTimeout(onlineAutoRollTimer);
+    onlineAutoRollKey = null;
     if (!event.detail.intentional) setOnlineStatus('Disconnected. Reconnect is not yet automatic; rejoin using your room code.');
   });
   client.connect();
@@ -517,6 +546,8 @@ async function enterOnlineRoom(roomCode, create = false) {
 }
 
 function leaveOnlineRoom() {
+  clearTimeout(onlineAutoRollTimer);
+  onlineAutoRollKey = null;
   if (onlineClient) onlineClient.disconnect();
   onlineClient = null;
   onlinePlayerId = null;
