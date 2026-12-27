@@ -128,9 +128,18 @@ export default {
       if (!env.DB) return json({ error: "AUTH_DATABASE_NOT_CONFIGURED" },503,cors);
       const body = await request.json().catch(()=>null);
       const email=String(body?.email||"").trim().toLowerCase(), password=String(body?.password||"");
+      if(!email || password.length>128) return json({error:"INVALID_CREDENTIALS"},401,cors);
+      const attempt=await env.DB.prepare("SELECT failures,locked_until FROM auth_attempts WHERE email=?").bind(email).first();
+      if(attempt?.locked_until>Date.now()) return json({error:"LOGIN_TEMPORARILY_LOCKED"},429,cors);
       const row=await env.DB.prepare("SELECT * FROM users WHERE email=?").bind(email).first();
-      const candidate=row ? await hashPassword(password,row.password_salt) : "";
-      if(!row || candidate!==row.password_hash) return json({error:"INVALID_CREDENTIALS"},401,cors);
+      const candidate=row?.password_hash ? await hashPassword(password,row.password_salt) : "";
+      if(!row || !row.password_hash || candidate!==row.password_hash) {
+        const failures=(attempt?.failures||0)+1;
+        const lockedUntil=failures>=8?Date.now()+15*60*1000:0;
+        await env.DB.prepare("INSERT INTO auth_attempts (email,failures,locked_until,updated_at) VALUES (?,?,?,?) ON CONFLICT(email) DO UPDATE SET failures=excluded.failures,locked_until=excluded.locked_until,updated_at=excluded.updated_at").bind(email,failures,lockedUntil,Date.now()).run();
+        return json({error:lockedUntil?"LOGIN_TEMPORARILY_LOCKED":"INVALID_CREDENTIALS"},401,cors);
+      }
+      await env.DB.prepare("DELETE FROM auth_attempts WHERE email=?").bind(email).run();
       const session=await issueSession(env,row.id);
       return json({profile:publicProfile(row),...session},200,cors);
     }
