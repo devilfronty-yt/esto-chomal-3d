@@ -65,7 +65,8 @@ The Worker now includes:
 - Google Identity Services credential verification against Google's published signing keys and the configured Web Client ID.
 - 30-day opaque bearer sessions stored as SHA-256 hashes in D1; the browser keeps the session token in `sessionStorage`.
 - D1-backed display name and avatar preset metadata.
-- R2-backed JPG, PNG or WebP profile-photo uploads (3 MB maximum, image signature checked).
+- Browser-local JPG, PNG or WebP profile-photo storage in IndexedDB (3 MB maximum); photos persist on the same browser/device only and are not synced to other players or devices.
+- No R2 bucket or payment method is required for profile photos in this zero-billing-risk configuration.
 - Player account name and avatar metadata are included in room rosters when a signed-in player joins. Guest room joins remain supported.
 - Email login attempts are throttled after repeated failures.
 
@@ -75,7 +76,6 @@ Run these commands from `multiplayer/worker/` after `npx wrangler login`:
 
 ```bash
 npx wrangler d1 create esto-chomal-accounts
-npx wrangler r2 bucket create esto-chomal-avatars
 ```
 
 Copy the D1 database UUID returned by Wrangler into `database_id` in `wrangler.jsonc` (replace `REPLACE_WITH_D1_DATABASE_ID`). Create a Google OAuth **Web application** client in Google Cloud Console, add the game origin to its Authorized JavaScript origins, and set the same client ID in the Worker `GOOGLE_CLIENT_ID` variable and the in-game Google Web Client ID field.
@@ -87,7 +87,7 @@ npx wrangler d1 migrations apply esto-chomal-accounts --remote
 npx wrangler deploy
 ```
 
-The R2 bucket must exist before deployment. The D1 migration creates `users`, `sessions`, and `auth_attempts`. The Durable Object retains room membership and game state separately.
+No R2 bucket is used. Uploaded profile photos stay in the browser IndexedDB; D1 stores account metadata, and the Durable Object retains room membership and game state separately.
 
 ### Account security limitations before public launch
 
@@ -181,7 +181,7 @@ Use a separate browser app/profile for Player 2, open the same local game URL, a
 
 ## Important limitations
 
-- D1 and R2 data are local emulation data and can be reset; this is not Cloudflare production storage.
+- D1 data is local emulation data and can be reset; this is not Cloudflare production storage. Browser IndexedDB avatars remain local to that browser profile.
 - Google sign-in is not configured in this local profile. Test guest rooms first; email/password can be tested after confirming local D1 migrations work.
 - A single Android device with two browser apps is a functional smoke test, not a true network/device latency test. It does not prove cross-device behavior.
 - Do not run `wrangler deploy`, `wrangler d1 migrations apply ... --remote`, or edit `wrangler.jsonc` for this test.
