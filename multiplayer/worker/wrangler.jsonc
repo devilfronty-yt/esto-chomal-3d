@@ -10,9 +10,6 @@
   "d1_databases": [
     { "binding": "DB", "database_name": "esto-chomal-accounts", "database_id": "REPLACE_WITH_D1_DATABASE_ID", "migrations_dir": "migrations" }
   ],
-  "r2_buckets": [
-    { "binding": "AVATARS", "bucket_name": "esto-chomal-avatars" }
-  ],
   "durable_objects": {
     "bindings": [
       { "name": "GAME_ROOMS", "class_name": "GameRoom" }
