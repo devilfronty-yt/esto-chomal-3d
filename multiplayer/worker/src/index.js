@@ -192,7 +192,8 @@ export default {
     }
 
     if (request.method === "GET" && url.pathname.startsWith("/api/profile/avatar/")) {
-      let key;\n      try { key=decodeURIComponent(url.pathname.slice("/api/profile/avatar/".length)); } catch { return json({error:"AVATAR_NOT_FOUND"},404,cors); }
+      let key;
+      try { key=decodeURIComponent(url.pathname.slice("/api/profile/avatar/".length)); } catch { return json({error:"AVATAR_NOT_FOUND"},404,cors); }
       if(!env.AVATARS || !key || key.includes("..")) return json({error:"AVATAR_NOT_FOUND"},404,cors);
       const object=await env.AVATARS.get(key);
       if(!object) return json({error:"AVATAR_NOT_FOUND"},404,cors);
