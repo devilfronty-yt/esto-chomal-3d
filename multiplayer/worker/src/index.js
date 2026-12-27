@@ -300,12 +300,11 @@ export class GameRoom extends DurableObject {
       return;
     }
     if (packet.type === "ready" && typeof packet.ready === "boolean") {
+      const room = this.loadRoom();
+      if (!room || room.status !== "LOBBY") return this.sendError(ws, "LOBBY_CLOSED");
       this.ctx.storage.sql.exec("UPDATE players SET ready = ? WHERE player_id = ?", packet.ready ? 1 : 0, attachment.playerId);
       this.broadcast({ type: "lobby_update", snapshot: this.snapshotData() });
       return;
-    }
-    if (packet.type === "game_action") {
-      return this.sendError(ws, "GAME_RULES_NOT_CONNECTED", "Authoritative Chomal game rules are not enabled in this backend build.");
     }
     this.sendError(ws, "UNKNOWN_MESSAGE_TYPE");
   }
