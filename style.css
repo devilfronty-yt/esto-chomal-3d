@@ -1128,3 +1128,8 @@ html, body {
 .avatar-preset.active { border: 2px solid #ffe082; background: rgba(230,184,76,.18); box-shadow: 0 0 12px rgba(230,184,76,.2); }
 #account-avatar-upload { font-size: 11px; padding: 8px; }
 @media (max-width: 420px) { .avatar-preset-grid { grid-template-columns: repeat(4,minmax(0,1fr)); } }
+
+
+.online-player-identity { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.online-player-avatar { width: 28px; height: 28px; flex: 0 0 28px; border-radius: 9px; object-fit: cover; border: 1px solid rgba(230,184,76,.45); }
+.online-player-avatar-preset { display: grid; place-items: center; background: linear-gradient(135deg,#04a9d2,#633bd1); font-size: 17px; }
