@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import { ChomalGame } from "../../../js/game-logic.js";
 
 const JSON_HEADERS = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" };
 const ROOM_CODE = /^[A-Z0-9]{6}$/;
@@ -149,6 +150,98 @@ export class GameRoom extends DurableObject {
     return json({ roomCode: this.roomCode(), playerId, displayName, token, note: "Store this token securely; it is required to reconnect." }, 201);
   }
 
+  loadRoom() {
+    return this.ctx.storage.sql.exec("SELECT code, player_limit, status, created_at, state_json FROM room WHERE id = 1").toArray()[0];
+  }
+
+  saveGame(game, status = "PLAYING", playerSeats = null) {
+    const room = this.loadRoom();
+    const current = JSON.parse(room.state_json);
+    const next = { ...current, phase: game.phase, revision: (current.revision || 0) + 1, game: game.toJSON() };
+    if (playerSeats) next.playerSeats = playerSeats;
+    this.ctx.storage.sql.exec("UPDATE room SET status = ?, state_json = ? WHERE id = 1", status, JSON.stringify(next));
+    return next;
+  }
+
+  startGame(requesterId) {
+    const room = this.loadRoom();
+    if (!room) return { ok: false, code: "ROOM_NOT_FOUND" };
+    const current = JSON.parse(room.state_json);
+    if (current.game) return { ok: false, code: "GAME_ALREADY_STARTED" };
+    const players = this.ctx.storage.sql.exec("SELECT player_id, display_name, ready FROM players ORDER BY joined_at").toArray();
+    if (players.length < 2) return { ok: false, code: "NEED_AT_LEAST_TWO_PLAYERS" };
+    if (players[0].player_id !== requesterId) return { ok: false, code: "HOST_ONLY" };
+    if (players.some((p) => !p.ready)) return { ok: false, code: "ALL_PLAYERS_MUST_BE_READY" };
+    const count = players.length;
+    const random = () => {
+      const bytes = new Uint32Array(1);
+      crypto.getRandomValues(bytes);
+      return bytes[0] / 0x100000000;
+    };
+    const game = new ChomalGame({ mode: "local", playerCount: count, captureGate: true, powerTiles: true, random });
+    const playerSeats = {};
+    game.players.forEach((seat, index) => {
+      seat.isAI = false;
+      playerSeats[seat.id] = players[index].player_id;
+    });
+    this.saveGame(game, "PLAYING", playerSeats);
+    return { ok: true };
+  }
+
+  applyGameAction(playerId, action) {
+    const room = this.loadRoom();
+    if (!room) return { ok: false, code: "ROOM_NOT_FOUND" };
+    const state = JSON.parse(room.state_json);
+    if (!state.game || room.status !== "PLAYING") return { ok: false, code: "GAME_NOT_STARTED" };
+    const game = ChomalGame.fromJSON(state.game, {
+      random: () => {
+        const bytes = new Uint32Array(1);
+        crypto.getRandomValues(bytes);
+        return bytes[0] / 0x100000000;
+      }
+    });
+    const activeSeat = game.currentPlayer.id;
+    if (state.playerSeats?.[activeSeat] !== playerId) return { ok: false, code: "NOT_YOUR_TURN" };
+    if (!action || typeof action.type !== "string") return { ok: false, code: "INVALID_ACTION" };
+
+    if (action.type === "roll") {
+      if (game.phase !== "THROW") return { ok: false, code: "INVALID_PHASE" };
+      const roll = game.rollCowries();
+      const valid = game.getValidTokens();
+      const pairs = game.getPairTokens();
+      if (valid.length === 0 && pairs.length === 0) {
+        game.nextTurn();
+      } else {
+        game.phase = "MOVE";
+      }
+      this.saveGame(game);
+      return { ok: true, event: { type: "rolled", roll, validTokenIds: valid.map((t) => t.id), pairTokenIds: pairs.map((t) => t.id) } };
+    }
+
+    if (action.type === "move") {
+      if (game.phase !== "MOVE") return { ok: false, code: "INVALID_PHASE" };
+      const tokenId = Number(action.tokenId);
+      if (!Number.isInteger(tokenId) || tokenId < 0 || tokenId > 3) return { ok: false, code: "INVALID_TOKEN" };
+      const normal = game.getValidTokens().some((t) => t.id === tokenId);
+      const paired = game.getPairTokens().some((t) => t.id === tokenId);
+      const usePair = action.pair === true;
+      if (usePair ? !paired : !normal) return { ok: false, code: "ILLEGAL_MOVE" };
+      const result = usePair ? game.movePair(tokenId) : game.moveToken(tokenId);
+      if (result.won) {
+        game.phase = "WON";
+        this.saveGame(game, "FINISHED");
+      } else if (result.bonusTurn) {
+        game.phase = "THROW";
+        this.saveGame(game);
+      } else {
+        game.nextTurn();
+        this.saveGame(game);
+      }
+      return { ok: true, event: { type: "moved", result: { ...result, captured: result.captured.map((t) => ({ id: t.id, playerId: t.playerId })) } } };
+    }
+    return { ok: false, code: "UNKNOWN_GAME_ACTION" };
+  }
+
   roomCode() {
     const row = this.ctx.storage.sql.exec("SELECT code FROM room WHERE id = 1").toArray()[0];
     return row?.code || null;
@@ -192,6 +285,18 @@ export class GameRoom extends DurableObject {
 
     if (packet.type === "ping") {
       ws.send(JSON.stringify({ type: "pong", at: Date.now() }));
+      return;
+    }
+    if (packet.type === "start_game") {
+      const result = this.startGame(attachment.playerId);
+      if (!result.ok) return this.sendError(ws, result.code);
+      this.broadcast({ type: "game_started", snapshot: this.snapshotData() });
+      return;
+    }
+    if (packet.type === "game_action") {
+      const result = this.applyGameAction(attachment.playerId, packet.action);
+      if (!result.ok) return this.sendError(ws, result.code);
+      this.broadcast({ type: "game_state", event: result.event, snapshot: this.snapshotData() });
       return;
     }
     if (packet.type === "ready" && typeof packet.ready === "boolean") {
