@@ -10,7 +10,8 @@ This directory is an isolated Cloudflare Worker + Durable Object backend. It is 
 - Durable Object SQLite persistence for room and lobby state.
 - Hibernatable WebSocket connections.
 - Authenticated lobby snapshots and ready-state updates.
-- Strictly no client-authoritative game moves yet: `game_action` returns `GAME_RULES_NOT_CONNECTED`.
+- Server-authoritative start, cowrie roll and legal token-move validation using the existing `ChomalGame` rules module.
+- Game state is persisted in the room Durable Object and broadcast after each accepted action.
 
 ## Endpoints
 
@@ -19,7 +20,7 @@ This directory is an isolated Cloudflare Worker + Durable Object backend. It is 
 - `POST /api/rooms/:CODE/join` — JSON: `{"displayName":"Guest"}`
 - `GET /api/rooms/:CODE`
 - `GET /api/rooms/:CODE/ws` — WebSocket; first frame must be `{"type":"auth","token":"..."}`
-- Authenticated WebSocket messages: `{"type":"ping"}`, `{"type":"ready","ready":true|false}`
+- Authenticated WebSocket messages: `{"type":"ping"}`, `{"type":"ready","ready":true|false}`, `{"type":"start_game"}` (host only; all joined players must be ready), `{"type":"game_action","action":{"type":"roll"}}`, and `{"type":"game_action","action":{"type":"move","tokenId":0,"pair":false}}`.
 
 The join response contains a bearer-like reconnect token. Store it only in session storage on the client; never put it in URLs, analytics, or logs. The token is stored hashed in Durable Object SQLite.
 
@@ -33,11 +34,12 @@ Bind a SQLite-backed Durable Object namespace named `GAME_ROOMS` to the exported
 - Add abuse controls and room expiry/cleanup alarms.
 - Add reconnect-token rotation/revocation and guest identity policy.
 - Enforce room host ownership and lobby start rules.
-- Implement the server-authoritative Chomal rules engine before accepting any move.
+- Add robust integration tests for the Durable Object, including simultaneous joins, capacity races, invalid tokens, reconnect, WebSocket hibernation and malicious packets.
+- Verify rule parity for every special-case sequence before public matchmaking.
 - Add integration tests for simultaneous joins, room capacity, invalid tokens, reconnect, WebSocket hibernation and malicious packets.
 - Configure Workers Logs and Traces.
 - Run load tests at 2, 4, 20, 100, then larger cohorts. A 10,000-concurrent-player target is a platform-wide load-test objective, not a guarantee of this scaffold or the Free plan.
 
 ## Critical integration note
 
-The current browser game logic lives in `js/game-logic.js`. It contains the rules for cowrie rolls, capture gates, paired moves, shields, boosts, safe cells, bonus turns and finish order. Those rules must be ported into a deterministic server module and covered by parity tests against the browser engine before the frontend can switch to online mode. Do not wire the UI to this scaffold as a playable online game yet.
+The backend imports the shared `js/game-logic.js` module and uses it as the authoritative rules engine. The current UI is not connected to the multiplayer backend yet; do not present online play as available until the frontend client, reconnect flow, server tests and deployment are complete.
