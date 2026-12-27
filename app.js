@@ -429,8 +429,11 @@ function renderOnlineLobby(snapshot) {
   const me = players.find((player) => player.player_id === onlinePlayerId);
   const isHost = players[0]?.player_id === onlinePlayerId;
   el.btnOnlineReady.textContent = me?.ready ? "Cancel Ready" : "I'm Ready";
+  // Only the host controls the start button. It becomes available as soon as
+  // the second player joins; Ready is optional and does not block the match.
   el.btnOnlineStart.classList.toggle('hidden', !isHost);
-  el.btnOnlineStart.disabled = players.length < 2 || players.some((player) => !player.ready);
+  el.btnOnlineStart.disabled = players.length < 2 || snapshot.status !== 'LOBBY';
+  el.btnOnlineStart.textContent = players.length < 2 ? 'Waiting for player 2…' : 'Start Game';
   if (snapshot.status !== 'LOBBY' && snapshot.state?.game) {
     setOnlineStatus(`Game status: ${snapshot.status}`);
   } else {
