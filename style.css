@@ -1109,3 +1109,22 @@ html, body {
   .online-input { padding: 8px 10px; margin-bottom: 7px; }
   .online-actions { margin: 6px 0; }
 }
+
+
+/* Persistent player account and profile */
+.account-entry { margin-top: 10px; }
+.account-toggle { background: linear-gradient(180deg, rgba(74,35,105,.96), rgba(35,18,58,.98)); }
+.account-panel { margin-top: 10px; padding: 12px; border-radius: 14px; background: rgba(9,18,24,.9); border: 1px solid rgba(150,105,220,.4); }
+.account-intro { color: rgba(255,240,220,.78); font-size: 11px; line-height: 1.45; }
+.google-login-btn { background: linear-gradient(90deg,#365fc8,#6246a8); }
+.account-or { text-align: center; color: rgba(255,240,205,.55); font-size: 10px; letter-spacing: 2px; margin: 12px 0; }
+.account-profile-head { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; min-width: 0; }
+.account-profile-head > div { display: grid; gap: 3px; min-width: 0; }
+.account-profile-head strong { color: #fff2cf; font-size: 16px; overflow-wrap: anywhere; }
+.account-profile-head small { color: rgba(255,240,205,.65); font-size: 10px; overflow-wrap: anywhere; }
+.account-avatar-preview { width: 64px; height: 64px; border-radius: 18px; object-fit: cover; border: 2px solid #e6b84c; background: #182235; }
+.avatar-preset-grid { display: grid; grid-template-columns: repeat(6,minmax(0,1fr)); gap: 7px; margin: 8px 0 14px; }
+.avatar-preset { min-width: 0; aspect-ratio: 1; border: 1px solid rgba(230,184,76,.28); border-radius: 11px; background: rgba(255,255,255,.06); font-size: 23px; cursor: pointer; }
+.avatar-preset.active { border: 2px solid #ffe082; background: rgba(230,184,76,.18); box-shadow: 0 0 12px rgba(230,184,76,.2); }
+#account-avatar-upload { font-size: 11px; padding: 8px; }
+@media (max-width: 420px) { .avatar-preset-grid { grid-template-columns: repeat(4,minmax(0,1fr)); } }
