@@ -7,7 +7,13 @@
     "enabled": true,
     "traces": { "enabled": true }
   },
-  "d1_databases": [\n    { "binding": "DB", "database_name": "esto-chomal-accounts", "database_id": "REPLACE_WITH_D1_DATABASE_ID", "migrations_dir": "migrations" }\n  ],\n  "r2_buckets": [\n    { "binding": "AVATARS", "bucket_name": "esto-chomal-avatars" }\n  ],\n  "durable_objects": {
+  "d1_databases": [
+    { "binding": "DB", "database_name": "esto-chomal-accounts", "database_id": "REPLACE_WITH_D1_DATABASE_ID", "migrations_dir": "migrations" }
+  ],
+  "r2_buckets": [
+    { "binding": "AVATARS", "bucket_name": "esto-chomal-avatars" }
+  ],
+  "durable_objects": {
     "bindings": [
       { "name": "GAME_ROOMS", "class_name": "GameRoom" }
     ]
@@ -16,6 +22,7 @@
     { "tag": "v1", "new_sqlite_classes": ["GameRoom"] }
   ],
   "vars": {
-    "ALLOWED_ORIGINS": "https://esto-chomal-game.pages.dev",\n    "GOOGLE_CLIENT_ID": "REPLACE_WITH_GOOGLE_WEB_CLIENT_ID"
+    "ALLOWED_ORIGINS": "https://esto-chomal-game.pages.dev",
+    "GOOGLE_CLIENT_ID": "REPLACE_WITH_GOOGLE_WEB_CLIENT_ID"
   }
 }
