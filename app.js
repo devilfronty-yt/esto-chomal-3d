@@ -621,7 +621,7 @@ function renderAccountProfile(profile) {
   accountEl.toggle.textContent = "👤 " + profile.displayName;
 }
 async function restoreAccountSession() {
-  if (!accountSessionToken) return;
+  if (!accountSessionToken || !el.onlineApiBase?.value.trim()) return;
   try {
     const data = await accountRequest("/api/profile/me");
     renderAccountProfile(data.profile);
@@ -714,6 +714,8 @@ accountEl.save?.addEventListener("click", saveAccountProfile);
 accountEl.upload?.addEventListener("change", uploadAccountAvatar);
 accountEl.logout?.addEventListener("click", logoutAccount);
 if (accountEl.presets) renderAvatarPresets();
+el.onlineApiBase?.addEventListener("change", restoreAccountSession);
+restoreAccountSession();
 
 // Setup UI Listeners
 document.querySelectorAll('#mode-group .arcade-btn').forEach((btn) => {
