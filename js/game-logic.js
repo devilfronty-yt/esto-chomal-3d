@@ -190,7 +190,7 @@ export class ChomalGame {
 
   rollCowries() {
     const p = this.currentPlayer;
-    const faces = [0, 1, 2, 3].map(() => Math.random() < 0.5);
+    const faces = [0, 1, 2, 3].map(() => this.random() < 0.5);
     const openCount = faces.filter(Boolean).length;
     let value = openCount === 0 ? 8 : openCount;
 
@@ -389,7 +389,7 @@ export class ChomalGame {
       const [cr, cc] = getPlayerCoord(p.id, tok.step);
       if (!SAFE_KEYS.has(cellKey(cr, cc)) && tok.step > 0) score += 12;
 
-      score += Math.random() * 4;
+      score += this.random() * 4;
       if (score > bestScore) {
         bestScore = score;
         best = tok;
