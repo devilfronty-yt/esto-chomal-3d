@@ -516,6 +516,189 @@ function leaveOnlineRoom() {
   scene3d.setHighlights(-1, []);
 }
 
+
+const ACCOUNT_PRESETS = [
+  ["avatar-01","🦁"],["avatar-02","🐯"],["avatar-03","🐺"],["avatar-04","🦊"],
+  ["avatar-05","🐼"],["avatar-06","🐉"],["avatar-07","🦅"],["avatar-08","👑"],
+  ["avatar-09","⚔️"],["avatar-10","🎮"],["avatar-11","🔥"],["avatar-12","🌟"]
+];
+let accountProfile = null;
+let accountSessionToken = sessionStorage.getItem("esto_account_token") || "";
+let selectedAvatarPreset = "avatar-01";
+let uploadedAvatarKey = null;
+
+const accountEl = {
+  toggle: document.getElementById("btn-account-toggle"),
+  panel: document.getElementById("account-panel"),
+  authView: document.getElementById("account-auth-view"),
+  profileView: document.getElementById("account-profile-view"),
+  googleClientId: document.getElementById("account-google-client-id"),
+  google: document.getElementById("btn-google-login"),
+  email: document.getElementById("account-email"),
+  password: document.getElementById("account-password"),
+  displayName: document.getElementById("account-display-name"),
+  login: document.getElementById("btn-email-login"),
+  register: document.getElementById("btn-email-register"),
+  status: document.getElementById("account-status"),
+  avatarPreview: document.getElementById("account-avatar-preview"),
+  profileName: document.getElementById("account-profile-name"),
+  profileEmail: document.getElementById("account-profile-email"),
+  profileId: document.getElementById("account-profile-id"),
+  profileNameInput: document.getElementById("account-profile-name-input"),
+  presets: document.getElementById("account-avatar-presets"),
+  upload: document.getElementById("account-avatar-upload"),
+  save: document.getElementById("btn-profile-save"),
+  logout: document.getElementById("btn-account-logout")
+};
+
+function accountApiBase() {
+  const base = el.onlineApiBase?.value.trim();
+  if (!base || !/^https:\/\//i.test(base)) throw new Error("Enter the Multiplayer Worker HTTPS URL in the Online Multiplayer panel first.");
+  return base.replace(/\/$/, "");
+}
+function accountStatus(message) { if (accountEl.status) accountEl.status.textContent = message; }
+async function accountRequest(path, options = {}) {
+  const headers = new Headers(options.headers || {});
+  if (accountSessionToken) headers.set("Authorization", "Bearer " + accountSessionToken);
+  const response = await fetch(accountApiBase() + path, { ...options, headers });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error || "ACCOUNT_REQUEST_FAILED");
+  return data;
+}
+function avatarDataUri(emoji) {
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="160" height="160" viewBox="0 0 160 160"><defs><linearGradient id="g" x2="1" y2="1"><stop stop-color="#04b5d8"/><stop offset="1" stop-color="#7037d5"/></linearGradient></defs><rect width="160" height="160" rx="42" fill="url(#g)"/><text x="80" y="105" font-size="76" text-anchor="middle">' + emoji + '</text></svg>';
+  return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+}
+function renderAvatarPresets() {
+  accountEl.presets.replaceChildren();
+  ACCOUNT_PRESETS.forEach(([id, emoji]) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "avatar-preset" + (selectedAvatarPreset === id ? " active" : "");
+    button.setAttribute("aria-label", id);
+    button.textContent = emoji;
+    button.addEventListener("click", () => {
+      selectedAvatarPreset = id;
+      uploadedAvatarKey = null;
+      accountEl.upload.value = "";
+      accountEl.avatarPreview.src = avatarDataUri(emoji);
+      renderAvatarPresets();
+    });
+    accountEl.presets.append(button);
+  });
+}
+function renderAccountProfile(profile) {
+  accountProfile = profile;
+  selectedAvatarPreset = profile.avatarPreset || "avatar-01";
+  uploadedAvatarKey = profile.avatarKey || null;
+  accountEl.authView.classList.add("hidden");
+  accountEl.profileView.classList.remove("hidden");
+  accountEl.profileName.textContent = profile.displayName;
+  accountEl.profileEmail.textContent = profile.email;
+  accountEl.profileId.textContent = "PLAYER ID · " + profile.id;
+  accountEl.profileNameInput.value = profile.displayName;
+  const preset = ACCOUNT_PRESETS.find(([id]) => id === selectedAvatarPreset) || ACCOUNT_PRESETS[0];
+  accountEl.avatarPreview.src = uploadedAvatarKey
+    ? accountApiBase() + "/api/profile/avatar/" + encodeURIComponent(uploadedAvatarKey)
+    : avatarDataUri(preset[1]);
+  renderAvatarPresets();
+  accountEl.toggle.textContent = "👤 " + profile.displayName;
+}
+async function restoreAccountSession() {
+  if (!accountSessionToken) return;
+  try {
+    const data = await accountRequest("/api/profile/me");
+    renderAccountProfile(data.profile);
+    accountStatus("Signed in. Your player profile is stored in the cloud.");
+  } catch {
+    accountSessionToken = "";
+    sessionStorage.removeItem("esto_account_token");
+    accountStatus("Your previous session expired. Please sign in again.");
+  }
+}
+async function acceptAccountSession(data) {
+  accountSessionToken = data.token;
+  sessionStorage.setItem("esto_account_token", data.token);
+  renderAccountProfile(data.profile);
+  accountStatus("Login successful. Your profile is saved to the cloud.");
+}
+async function emailAccountAction(register) {
+  try {
+    const email = accountEl.email.value.trim();
+    const password = accountEl.password.value;
+    const body = { email, password };
+    if (register) body.displayName = accountEl.displayName.value.trim();
+    if (!email || password.length < 10) throw new Error("Enter a valid email and password with at least 10 characters.");
+    accountStatus(register ? "Creating account..." : "Signing in...");
+    const data = await accountRequest(register ? "/api/auth/register" : "/api/auth/login", {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body)
+    });
+    await acceptAccountSession(data);
+  } catch (error) { accountStatus(error.message); }
+}
+async function googleAccountLogin() {
+  try {
+    const clientId = accountEl.googleClientId.value.trim();
+    if (!clientId) throw new Error("Enter your Google Web Client ID first.");
+    if (!window.google?.accounts?.id) throw new Error("Google Sign-In library is still loading. Try again in a moment.");
+    accountStatus("Opening Google sign-in...");
+    window.google.accounts.id.initialize({
+      client_id: clientId,
+      callback: async (response) => {
+        try {
+          accountStatus("Verifying Google account...");
+          const data = await accountRequest("/api/auth/google", {
+            method: "POST", headers: { "content-type": "application/json" },
+            body: JSON.stringify({ credential: response.credential })
+          });
+          await acceptAccountSession(data);
+        } catch (error) { accountStatus(error.message); }
+      }
+    });
+    window.google.accounts.id.prompt();
+  } catch (error) { accountStatus(error.message); }
+}
+async function saveAccountProfile() {
+  try {
+    const data = await accountRequest("/api/profile/me", {
+      method: "PATCH", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ displayName: accountEl.profileNameInput.value.trim(), avatarPreset: selectedAvatarPreset })
+    });
+    renderAccountProfile({ ...data.profile, avatarKey: uploadedAvatarKey });
+    accountStatus("Profile updated.");
+  } catch (error) { accountStatus(error.message); }
+}
+async function uploadAccountAvatar() {
+  const file = accountEl.upload.files?.[0];
+  if (!file) return;
+  if (file.size > 3 * 1024 * 1024) { accountStatus("Image must be 3 MB or smaller."); return; }
+  try {
+    accountStatus("Uploading profile picture...");
+    const data = await accountRequest("/api/profile/avatar", { method: "POST", headers: { "content-type": file.type }, body: file });
+    uploadedAvatarKey = data.avatarKey;
+    accountEl.avatarPreview.src = accountApiBase() + "/api/profile/avatar/" + encodeURIComponent(uploadedAvatarKey);
+    accountStatus("Profile picture uploaded. Press Save Profile to finish.");
+  } catch (error) { accountStatus(error.message); }
+}
+async function logoutAccount() {
+  try { await accountRequest("/api/auth/logout", { method: "POST" }); } catch {}
+  accountSessionToken = "";
+  sessionStorage.removeItem("esto_account_token");
+  accountProfile = null;
+  accountEl.profileView.classList.add("hidden");
+  accountEl.authView.classList.remove("hidden");
+  accountEl.toggle.textContent = "👤 Player Login / Profile";
+  accountStatus("Logged out. Guest play remains available.");
+}
+accountEl.toggle?.addEventListener("click", () => accountEl.panel.classList.toggle("hidden"));
+accountEl.login?.addEventListener("click", () => emailAccountAction(false));
+accountEl.register?.addEventListener("click", () => emailAccountAction(true));
+accountEl.google?.addEventListener("click", googleAccountLogin);
+accountEl.save?.addEventListener("click", saveAccountProfile);
+accountEl.upload?.addEventListener("change", uploadAccountAvatar);
+accountEl.logout?.addEventListener("click", logoutAccount);
+if (accountEl.presets) renderAvatarPresets();
+
 // Setup UI Listeners
 document.querySelectorAll('#mode-group .arcade-btn').forEach((btn) => {
   btn.addEventListener('click', () => {
