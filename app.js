@@ -389,12 +389,28 @@ function renderOnlineLobby(snapshot) {
   players.forEach((player, index) => {
     const row = document.createElement('div');
     row.className = 'online-player-row';
-    const name = document.createElement('span');
-    name.textContent = `${player.display_name}${index === 0 ? ' · HOST' : ''}`;
+    const identity = document.createElement("div");
+    identity.className = "online-player-identity";
+    if (player.avatar_key) {
+      const avatar = document.createElement("img");
+      avatar.className = "online-player-avatar";
+      avatar.alt = "";
+      avatar.src = accountApiBase() + "/api/profile/avatar/" + encodeURIComponent(player.avatar_key);
+      identity.append(avatar);
+    } else {
+      const preset = ACCOUNT_PRESETS.find(([id]) => id === (player.avatar_preset || "avatar-01")) || ACCOUNT_PRESETS[0];
+      const avatar = document.createElement("span");
+      avatar.className = "online-player-avatar online-player-avatar-preset";
+      avatar.textContent = preset[1];
+      identity.append(avatar);
+    }
+    const name = document.createElement("span");
+    name.textContent = `${player.display_name}${index === 0 ? " · HOST" : ""}`;
+    identity.append(name);
     const state = document.createElement('span');
     state.className = player.ready ? 'ready' : 'waiting';
     state.textContent = player.ready ? 'READY' : 'WAITING';
-    row.append(name, state);
+    row.append(identity, state);
     el.onlinePlayerList.append(row);
   });
   const me = players.find((player) => player.player_id === onlinePlayerId);
@@ -487,7 +503,7 @@ async function enterOnlineRoom(roomCode, create = false) {
     const room = await ChomalMultiplayerClient.createRoom(apiBase, { playerCount: config.playerCount });
     code = room.roomCode;
   }
-  const joined = await ChomalMultiplayerClient.joinRoom(apiBase, code.toUpperCase(), displayName);
+  const joined = await ChomalMultiplayerClient.joinRoom(apiBase, code.toUpperCase(), accountProfile?.displayName || displayName, accountSessionToken);
   if (onlineClient) onlineClient.disconnect();
   onlineMode = true;
   onlinePlayerId = joined.playerId;
