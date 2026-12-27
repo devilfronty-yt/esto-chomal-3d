@@ -4,6 +4,7 @@ import { ChomalGame, PLAYER_DEFS } from './js/game-logic.js';
 import { Scene3D } from './js/scene-3d.js';
 import { Intro3D } from './js/intro-3d.js';
 import { ChomalMultiplayerClient } from './multiplayer/client.js';
+import { saveLocalAvatar, getLocalAvatar, deleteLocalAvatar } from './multiplayer/avatar-store.js';
 
 const AG = window.AntiGem;
 
@@ -597,13 +598,14 @@ function renderAvatarPresets() {
       selectedAvatarPreset = id;
       uploadedAvatarKey = null;
       accountEl.upload.value = "";
+      if (accountProfile?.id) deleteLocalAvatar(accountProfile.id).catch(() => {});
       accountEl.avatarPreview.src = avatarDataUri(emoji);
       renderAvatarPresets();
     });
     accountEl.presets.append(button);
   });
 }
-function renderAccountProfile(profile) {
+async function renderAccountProfile(profile) {
   accountProfile = profile;
   selectedAvatarPreset = profile.avatarPreset || "avatar-01";
   uploadedAvatarKey = profile.avatarKey || null;
@@ -614,9 +616,14 @@ function renderAccountProfile(profile) {
   accountEl.profileId.textContent = "PLAYER ID · " + profile.id;
   accountEl.profileNameInput.value = profile.displayName;
   const preset = ACCOUNT_PRESETS.find(([id]) => id === selectedAvatarPreset) || ACCOUNT_PRESETS[0];
-  accountEl.avatarPreview.src = uploadedAvatarKey
-    ? accountApiBase() + "/api/profile/avatar/" + encodeURIComponent(uploadedAvatarKey)
-    : avatarDataUri(preset[1]);
+  if (uploadedAvatarKey === "local-avatar") {
+    const localBlob = await getLocalAvatar(profile.id);
+    accountEl.avatarPreview.src = localBlob ? URL.createObjectURL(localBlob) : avatarDataUri(preset[1]);
+  } else {
+    accountEl.avatarPreview.src = uploadedAvatarKey
+      ? accountApiBase() + "/api/profile/avatar/" + encodeURIComponent(uploadedAvatarKey)
+      : avatarDataUri(preset[1]);
+  }
   renderAvatarPresets();
   accountEl.toggle.textContent = "👤 " + profile.displayName;
 }
@@ -625,7 +632,7 @@ async function restoreAccountSession() {
   try {
     const data = await accountRequest("/api/profile/me");
     renderAccountProfile(data.profile);
-    accountStatus("Signed in. Your player profile is stored in the cloud.");
+    accountStatus("Signed in. Account data is stored in D1; uploaded avatar photos stay on this device.");
   } catch {
     accountSessionToken = "";
     sessionStorage.removeItem("esto_account_token");
@@ -636,7 +643,7 @@ async function acceptAccountSession(data) {
   accountSessionToken = data.token;
   sessionStorage.setItem("esto_account_token", data.token);
   renderAccountProfile(data.profile);
-  accountStatus("Login successful. Your profile is saved to the cloud.");
+  accountStatus("Login successful. Account data is saved; uploaded avatar photos stay on this device.");
 }
 async function emailAccountAction(register) {
   try {
@@ -690,10 +697,11 @@ async function uploadAccountAvatar() {
   if (file.size > 3 * 1024 * 1024) { accountStatus("Image must be 3 MB or smaller."); return; }
   try {
     accountStatus("Uploading profile picture...");
-    const data = await accountRequest("/api/profile/avatar", { method: "POST", headers: { "content-type": file.type }, body: file });
-    uploadedAvatarKey = data.avatarKey;
-    accountEl.avatarPreview.src = accountApiBase() + "/api/profile/avatar/" + encodeURIComponent(uploadedAvatarKey);
-    accountStatus("Profile picture uploaded. Press Save Profile to finish.");
+    if (!accountProfile?.id) throw new Error("Sign in before saving a profile photo.");
+    await saveLocalAvatar(accountProfile.id, file);
+    uploadedAvatarKey = "local-avatar";
+    accountEl.avatarPreview.src = URL.createObjectURL(file);
+    accountStatus("Profile picture saved on this device. Press Save Profile to finish. It will not sync to other devices.");
   } catch (error) { accountStatus(error.message); }
 }
 async function logoutAccount() {
