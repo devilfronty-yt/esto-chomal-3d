@@ -77,6 +77,9 @@ export default {
     const wsMatch = url.pathname.match(/^\/api\/rooms\/([A-Z0-9]{6})\/ws$/);
     if (request.method === "GET" && wsMatch) {
       if (request.headers.get("Upgrade") !== "websocket") return json({ error: "WEBSOCKET_UPGRADE_REQUIRED" }, 426, cors);
+      const origin = request.headers.get("Origin");
+      const allowed = (env.ALLOWED_ORIGINS || "").split(",").map((v) => v.trim()).filter(Boolean);
+      if (!origin || !allowed.includes(origin)) return json({ error: "ORIGIN_NOT_ALLOWED" }, 403, cors);
       const stub = env.GAME_ROOMS.getByName(wsMatch[1]);
       return stub.fetch(new Request("https://room.internal/connect", request));
     }
@@ -119,7 +122,7 @@ export class GameRoom extends DurableObject {
   }
 
   create({ roomCode, playerCount }) {
-    const existing = this.ctx.storage.sql.exec("SELECT id FROM room WHERE id = 1").one();
+    const existing = this.ctx.storage.sql.exec("SELECT id FROM room WHERE id = 1").toArray()[0];
     if (existing) return json({ error: "ROOM_ALREADY_EXISTS" }, 409);
     const initial = { schema: 1, phase: "LOBBY", revision: 0, currentTurn: null, game: null };
     this.ctx.storage.sql.exec(
@@ -130,7 +133,7 @@ export class GameRoom extends DurableObject {
   }
 
   async join({ displayName }) {
-    const room = this.ctx.storage.sql.exec("SELECT player_limit, status FROM room WHERE id = 1").one();
+    const room = this.ctx.storage.sql.exec("SELECT player_limit, status FROM room WHERE id = 1").toArray()[0];
     if (!room) return json({ error: "ROOM_NOT_FOUND" }, 404);
     if (room.status !== "LOBBY") return json({ error: "ROOM_ALREADY_STARTED" }, 409);
     const count = this.ctx.storage.sql.exec("SELECT COUNT(*) AS count FROM players").one().count;
@@ -147,12 +150,12 @@ export class GameRoom extends DurableObject {
   }
 
   roomCode() {
-    const row = this.ctx.storage.sql.exec("SELECT code FROM room WHERE id = 1").one();
+    const row = this.ctx.storage.sql.exec("SELECT code FROM room WHERE id = 1").toArray()[0];
     return row?.code || null;
   }
 
   snapshotData() {
-    const room = this.ctx.storage.sql.exec("SELECT code, player_limit, status, created_at, state_json FROM room WHERE id = 1").one();
+    const room = this.ctx.storage.sql.exec("SELECT code, player_limit, status, created_at, state_json FROM room WHERE id = 1").toArray()[0];
     if (!room) return null;
     const players = this.ctx.storage.sql.exec("SELECT player_id, display_name, joined_at, ready FROM players ORDER BY joined_at").toArray();
     return { roomCode: room.code, playerLimit: room.player_limit, status: room.status, createdAt: room.created_at, players, state: JSON.parse(room.state_json) };
@@ -179,7 +182,7 @@ export class GameRoom extends DurableObject {
     if (!attachment.authenticated) {
       if (packet.type !== "auth" || typeof packet.token !== "string") return this.sendError(ws, "AUTH_REQUIRED");
       const tokenHash = await sha256(packet.token);
-      const player = this.ctx.storage.sql.exec("SELECT player_id, display_name FROM players WHERE token_hash = ?", tokenHash).one();
+      const player = this.ctx.storage.sql.exec("SELECT player_id, display_name FROM players WHERE token_hash = ?", tokenHash).toArray()[0];
       if (!player) return this.sendError(ws, "AUTH_FAILED");
       ws.serializeAttachment({ authenticated: true, playerId: player.player_id });
       ws.send(JSON.stringify({ type: "authenticated", playerId: player.player_id, snapshot: this.snapshotData() }));
