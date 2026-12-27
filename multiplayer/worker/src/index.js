@@ -167,8 +167,9 @@ export default {
       const body=await request.json().catch(()=>null);
       const name=body?.displayName===undefined?user.display_name:String(body.displayName).trim().slice(0,24);
       const preset=body?.avatarPreset===undefined?user.avatar_preset:String(body.avatarPreset);
+      const clearAvatar=body?.clearAvatar===true;
       if(!name || !/^avatar-(0[1-9]|1[0-2])$/.test(preset)) return json({error:"INVALID_PROFILE"},400,cors);
-      await env.DB.prepare("UPDATE users SET display_name=?,avatar_preset=? WHERE id=?").bind(name,preset,user.id).run();
+      await env.DB.prepare("UPDATE users SET display_name=?,avatar_preset=?,avatar_key=CASE WHEN ? THEN NULL ELSE avatar_key END WHERE id=?").bind(name,preset,clearAvatar?1:0,user.id).run();
       const updated=await env.DB.prepare("SELECT * FROM users WHERE id=?").bind(user.id).first();
       return json({profile:publicProfile(updated)},200,cors);
     }
