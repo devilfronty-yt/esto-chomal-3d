@@ -678,7 +678,7 @@ async function saveAccountProfile() {
   try {
     const data = await accountRequest("/api/profile/me", {
       method: "PATCH", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ displayName: accountEl.profileNameInput.value.trim(), avatarPreset: selectedAvatarPreset })
+      body: JSON.stringify({ displayName: accountEl.profileNameInput.value.trim(), avatarPreset: selectedAvatarPreset, clearAvatar: !uploadedAvatarKey })
     });
     renderAccountProfile({ ...data.profile, avatarKey: uploadedAvatarKey });
     accountStatus("Profile updated.");
