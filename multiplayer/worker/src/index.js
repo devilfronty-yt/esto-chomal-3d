@@ -1,0 +1,226 @@
+import { DurableObject } from "cloudflare:workers";
+
+const JSON_HEADERS = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" };
+const ROOM_CODE = /^[A-Z0-9]{6}$/;
+const MAX_PLAYERS = 4;
+
+function json(data, status = 200, headers = {}) {
+  return new Response(JSON.stringify(data), { status, headers: { ...JSON_HEADERS, ...headers } });
+}
+function randomHex(bytes = 16) {
+  const data = new Uint8Array(bytes);
+  crypto.getRandomValues(data);
+  return [...data].map((v) => v.toString(16).padStart(2, "0")).join("");
+}
+function makeRoomCode() {
+  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  const bytes = new Uint8Array(6);
+  crypto.getRandomValues(bytes);
+  return [...bytes].map((v) => alphabet[v % alphabet.length]).join("");
+}
+async function sha256(value) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return [...new Uint8Array(digest)].map((v) => v.toString(16).padStart(2, "0")).join("");
+}
+function corsHeaders(request, env) {
+  const origin = request.headers.get("Origin");
+  const allowed = (env.ALLOWED_ORIGINS || "").split(",").map((v) => v.trim()).filter(Boolean);
+  if (origin && allowed.includes(origin)) {
+    return { "access-control-allow-origin": origin, "access-control-allow-methods": "GET,POST,OPTIONS", "access-control-allow-headers": "content-type", "vary": "Origin" };
+  }
+  return {};
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    const cors = corsHeaders(request, env);
+    if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
+    if (url.pathname === "/health" && request.method === "GET") return json({ ok: true, service: "esto-chomal-multiplayer", version: 1 }, 200, cors);
+
+    if (request.method === "POST" && url.pathname === "/api/rooms") {
+      const body = await request.json().catch(() => null);
+      if (!body || ![2, 3, 4].includes(Number(body.playerCount || 4))) return json({ error: "INVALID_PLAYER_COUNT" }, 400, cors);
+      const roomCode = makeRoomCode();
+      const stub = env.GAME_ROOMS.getByName(roomCode);
+      const result = await stub.fetch("https://room.internal/create", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ roomCode, playerCount: Number(body.playerCount || 4) })
+      });
+      if (!result.ok) return json({ error: "ROOM_CREATE_FAILED" }, 500, cors);
+      return json(await result.json(), 201, cors);
+    }
+
+    const joinMatch = url.pathname.match(/^\/api\/rooms\/([A-Z0-9]{6})\/join$/);
+    if (request.method === "POST" && joinMatch) {
+      const roomCode = joinMatch[1];
+      const body = await request.json().catch(() => null);
+      const displayName = String(body?.displayName || "Guest").trim().slice(0, 20);
+      if (!displayName) return json({ error: "INVALID_DISPLAY_NAME" }, 400, cors);
+      const stub = env.GAME_ROOMS.getByName(roomCode);
+      const result = await stub.fetch("https://room.internal/join", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ displayName })
+      });
+      return new Response(result.body, { status: result.status, headers: { ...JSON_HEADERS, ...cors } });
+    }
+
+    const roomMatch = url.pathname.match(/^\/api\/rooms\/([A-Z0-9]{6})$/);
+    if (request.method === "GET" && roomMatch) {
+      const stub = env.GAME_ROOMS.getByName(roomMatch[1]);
+      const result = await stub.fetch("https://room.internal/snapshot");
+      return new Response(result.body, { status: result.status, headers: { ...JSON_HEADERS, ...cors } });
+    }
+
+    const wsMatch = url.pathname.match(/^\/api\/rooms\/([A-Z0-9]{6})\/ws$/);
+    if (request.method === "GET" && wsMatch) {
+      if (request.headers.get("Upgrade") !== "websocket") return json({ error: "WEBSOCKET_UPGRADE_REQUIRED" }, 426, cors);
+      const stub = env.GAME_ROOMS.getByName(wsMatch[1]);
+      return stub.fetch(new Request("https://room.internal/connect", request));
+    }
+
+    return json({ error: "NOT_FOUND" }, 404, cors);
+  }
+};
+
+export class GameRoom extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    this.ctx.blockConcurrencyWhile(async () => {
+      this.ctx.storage.sql.exec(`
+        CREATE TABLE IF NOT EXISTS room (
+          id INTEGER PRIMARY KEY CHECK (id = 1),
+          code TEXT NOT NULL,
+          player_limit INTEGER NOT NULL,
+          status TEXT NOT NULL,
+          created_at INTEGER NOT NULL,
+          state_json TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS players (
+          player_id TEXT PRIMARY KEY,
+          display_name TEXT NOT NULL,
+          token_hash TEXT NOT NULL UNIQUE,
+          joined_at INTEGER NOT NULL,
+          ready INTEGER NOT NULL DEFAULT 0
+        );
+      `);
+    });
+  }
+
+  async fetch(request) {
+    const url = new URL(request.url);
+    if (url.pathname === "/create" && request.method === "POST") return this.create(await request.json());
+    if (url.pathname === "/join" && request.method === "POST") return this.join(await request.json());
+    if (url.pathname === "/snapshot") return this.snapshot();
+    if (url.pathname === "/connect" && request.headers.get("Upgrade") === "websocket") return this.connect();
+    return json({ error: "NOT_FOUND" }, 404);
+  }
+
+  create({ roomCode, playerCount }) {
+    const existing = this.ctx.storage.sql.exec("SELECT id FROM room WHERE id = 1").one();
+    if (existing) return json({ error: "ROOM_ALREADY_EXISTS" }, 409);
+    const initial = { schema: 1, phase: "LOBBY", revision: 0, currentTurn: null, game: null };
+    this.ctx.storage.sql.exec(
+      "INSERT INTO room (id, code, player_limit, status, created_at, state_json) VALUES (1, ?, ?, 'LOBBY', ?, ?)",
+      roomCode, playerCount, Date.now(), JSON.stringify(initial)
+    );
+    return json({ roomCode, playerLimit: playerCount, status: "LOBBY" }, 201);
+  }
+
+  async join({ displayName }) {
+    const room = this.ctx.storage.sql.exec("SELECT player_limit, status FROM room WHERE id = 1").one();
+    if (!room) return json({ error: "ROOM_NOT_FOUND" }, 404);
+    if (room.status !== "LOBBY") return json({ error: "ROOM_ALREADY_STARTED" }, 409);
+    const count = this.ctx.storage.sql.exec("SELECT COUNT(*) AS count FROM players").one().count;
+    if (count >= room.player_limit) return json({ error: "ROOM_FULL" }, 409);
+    const playerId = randomHex(8);
+    const token = randomHex(24);
+    const tokenHash = await sha256(token);
+    this.ctx.storage.sql.exec(
+      "INSERT INTO players (player_id, display_name, token_hash, joined_at, ready) VALUES (?, ?, ?, ?, 0)",
+      playerId, displayName, tokenHash, Date.now()
+    );
+    this.broadcast({ type: "lobby_update", snapshot: this.snapshotData() });
+    return json({ roomCode: this.roomCode(), playerId, displayName, token, note: "Store this token securely; it is required to reconnect." }, 201);
+  }
+
+  roomCode() {
+    const row = this.ctx.storage.sql.exec("SELECT code FROM room WHERE id = 1").one();
+    return row?.code || null;
+  }
+
+  snapshotData() {
+    const room = this.ctx.storage.sql.exec("SELECT code, player_limit, status, created_at, state_json FROM room WHERE id = 1").one();
+    if (!room) return null;
+    const players = this.ctx.storage.sql.exec("SELECT player_id, display_name, joined_at, ready FROM players ORDER BY joined_at").toArray();
+    return { roomCode: room.code, playerLimit: room.player_limit, status: room.status, createdAt: room.created_at, players, state: JSON.parse(room.state_json) };
+  }
+
+  snapshot() {
+    const data = this.snapshotData();
+    return data ? json(data) : json({ error: "ROOM_NOT_FOUND" }, 404);
+  }
+
+  connect() {
+    const [client, server] = Object.values(new WebSocketPair());
+    this.ctx.acceptWebSocket(server);
+    server.serializeAttachment({ authenticated: false, playerId: null });
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  async webSocketMessage(ws, message) {
+    if (typeof message !== "string" || message.length > 4096) return this.sendError(ws, "INVALID_MESSAGE");
+    let packet;
+    try { packet = JSON.parse(message); } catch { return this.sendError(ws, "INVALID_JSON"); }
+    const attachment = ws.deserializeAttachment() || { authenticated: false, playerId: null };
+
+    if (!attachment.authenticated) {
+      if (packet.type !== "auth" || typeof packet.token !== "string") return this.sendError(ws, "AUTH_REQUIRED");
+      const tokenHash = await sha256(packet.token);
+      const player = this.ctx.storage.sql.exec("SELECT player_id, display_name FROM players WHERE token_hash = ?", tokenHash).one();
+      if (!player) return this.sendError(ws, "AUTH_FAILED");
+      ws.serializeAttachment({ authenticated: true, playerId: player.player_id });
+      ws.send(JSON.stringify({ type: "authenticated", playerId: player.player_id, snapshot: this.snapshotData() }));
+      this.broadcast({ type: "lobby_update", snapshot: this.snapshotData() });
+      return;
+    }
+
+    if (packet.type === "ping") {
+      ws.send(JSON.stringify({ type: "pong", at: Date.now() }));
+      return;
+    }
+    if (packet.type === "ready" && typeof packet.ready === "boolean") {
+      this.ctx.storage.sql.exec("UPDATE players SET ready = ? WHERE player_id = ?", packet.ready ? 1 : 0, attachment.playerId);
+      this.broadcast({ type: "lobby_update", snapshot: this.snapshotData() });
+      return;
+    }
+    if (packet.type === "game_action") {
+      return this.sendError(ws, "GAME_RULES_NOT_CONNECTED", "Authoritative Chomal game rules are not enabled in this backend build.");
+    }
+    this.sendError(ws, "UNKNOWN_MESSAGE_TYPE");
+  }
+
+  webSocketClose(ws) {
+    try { ws.close(); } catch {}
+  }
+
+  webSocketError(ws) {
+    try { ws.close(1011, "WebSocket error"); } catch {}
+  }
+
+  sendError(ws, code, message = code) {
+    try { ws.send(JSON.stringify({ type: "error", code, message })); } catch {}
+  }
+
+  broadcast(packet) {
+    const data = JSON.stringify(packet);
+    for (const ws of this.ctx.getWebSockets()) {
+      const attachment = ws.deserializeAttachment();
+      if (attachment?.authenticated) {
+        try { ws.send(data); } catch {}
+      }
+    }
+  }
+}
