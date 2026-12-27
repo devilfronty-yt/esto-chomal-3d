@@ -151,6 +151,45 @@
             </label>
           </div>
 
+          <section class="account-entry" aria-label="Player account">
+            <button id="btn-account-toggle" class="online-toggle-btn account-toggle" type="button">👤 Player Login / Profile</button>
+            <div id="account-panel" class="account-panel hidden">
+              <div id="account-auth-view">
+                <p class="account-intro">Sign in to keep your player identity, avatar and stats across devices. Guest play is still available.</p>
+                <label class="setup-label" for="account-google-client-id">Google Web Client ID</label>
+                <input id="account-google-client-id" class="online-input" type="text" placeholder="Set the same Client ID configured on the Worker">
+                <button id="btn-google-login" class="online-action-btn google-login-btn" type="button">Continue with Google</button>
+                <div class="account-or">OR WITH EMAIL</div>
+                <label class="setup-label" for="account-email">Email</label>
+                <input id="account-email" class="online-input" type="email" autocomplete="email" placeholder="you@example.com">
+                <label class="setup-label" for="account-password">Password (10+ characters)</label>
+                <input id="account-password" class="online-input" type="password" minlength="10" autocomplete="current-password" placeholder="Password">
+                <label class="setup-label" for="account-display-name">Player Name (for new account)</label>
+                <input id="account-display-name" class="online-input" maxlength="24" autocomplete="nickname" placeholder="Your player name">
+                <div class="online-actions">
+                  <button id="btn-email-login" class="online-action-btn" type="button">Login</button>
+                  <button id="btn-email-register" class="online-action-btn secondary" type="button">Create Account</button>
+                </div>
+              </div>
+              <div id="account-profile-view" class="hidden">
+                <div class="account-profile-head">
+                  <img id="account-avatar-preview" class="account-avatar-preview" alt="Player avatar" src="">
+                  <div><strong id="account-profile-name">Player</strong><small id="account-profile-email"></small><small id="account-profile-id"></small></div>
+                </div>
+                <label class="setup-label" for="account-profile-name-input">Display Name</label>
+                <input id="account-profile-name-input" class="online-input" maxlength="24">
+                <div class="setup-label">Choose an Avatar</div>
+                <div id="account-avatar-presets" class="avatar-preset-grid"></div>
+                <label class="setup-label" for="account-avatar-upload">Or upload your own photo (JPG, PNG, WebP · max 3 MB)</label>
+                <input id="account-avatar-upload" class="online-input" type="file" accept="image/jpeg,image/png,image/webp">
+                <div class="online-actions">
+                  <button id="btn-profile-save" class="online-action-btn" type="button">Save Profile</button>
+                  <button id="btn-account-logout" class="online-action-btn secondary" type="button">Logout</button>
+                </div>
+              </div>
+              <div id="account-status" class="online-status" role="status" aria-live="polite">Guest mode is available without login.</div>
+            </div>
+          </section>
           <div class="online-entry">
             <button id="btn-online-toggle" class="online-toggle-btn" type="button">🌐 Online Multiplayer</button>
             <div id="online-panel" class="online-panel hidden">
@@ -243,5 +282,5 @@
   <script src="lib/FBXLoader.js"></script>
   <script src="lib/GLTFLoader.js"></script>
   <script type="module" src="app.js"></script>
-</body>
+  <script src="https://accounts.google.com/gsi/client" async defer></script>\n</body>
 </html>
