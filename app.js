@@ -116,20 +116,6 @@ function updateHUD() {
   el.turnPlayer.textContent = playerName(cp, cpIdx);
 
   const canThrowHuman = game.phase === 'THROW' && !cp.isAI;
-  el.btnPairMode.addEventListener('click', () => {
-  if (!game || game.phase !== 'MOVE' || game.currentPlayer.isAI) return;
-  const pairValid = game.getPairTokens();
-  const valid = game.getValidTokens();
-  if (pairValid.length === 0) return;
-  sound.playClick();
-  pairMode = !pairMode;
-  const half = game.currentRoll / 2;
-  el.btnPairMode.classList.toggle('active', pairMode);
-  el.btnPairMode.textContent = (pairMode ? t('pairMoveOn') : t('pairMoveOff')).replace('{n}', half);
-  const list = pairMode ? pairValid : valid;
-  scene3d.setHighlights(game.currentPlayer.id, list.map((tk) => tk.id));
-});
-
 for (const [pid, btn] of Object.entries(el.sideThrowBtns)) {
     const isThisTurn = canThrowHuman && Number(pid) === cp.id;
     btn.classList.toggle('hidden', !isThisTurn);
