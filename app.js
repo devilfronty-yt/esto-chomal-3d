@@ -505,6 +505,8 @@ function leaveOnlineRoom() {
   onlinePlayerId = null;
   onlineRoomSnapshot = null;
   onlineMode = false;
+  config.mode = 'ai';
+  document.querySelectorAll('#mode-group .arcade-btn').forEach((button) => button.classList.toggle('active', button.dataset.mode === 'ai'));
   game = null;
   pairMode = false;
   el.onlineLobby.classList.add('hidden');
