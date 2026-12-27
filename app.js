@@ -608,7 +608,7 @@ function renderAvatarPresets() {
 async function renderAccountProfile(profile) {
   accountProfile = profile;
   selectedAvatarPreset = profile.avatarPreset || "avatar-01";
-  uploadedAvatarKey = profile.avatarKey || null;
+  uploadedAvatarKey = null;
   accountEl.authView.classList.add("hidden");
   accountEl.profileView.classList.remove("hidden");
   accountEl.profileName.textContent = profile.displayName;
@@ -616,14 +616,9 @@ async function renderAccountProfile(profile) {
   accountEl.profileId.textContent = "PLAYER ID · " + profile.id;
   accountEl.profileNameInput.value = profile.displayName;
   const preset = ACCOUNT_PRESETS.find(([id]) => id === selectedAvatarPreset) || ACCOUNT_PRESETS[0];
-  if (uploadedAvatarKey === "local-avatar") {
-    const localBlob = await getLocalAvatar(profile.id);
-    accountEl.avatarPreview.src = localBlob ? URL.createObjectURL(localBlob) : avatarDataUri(preset[1]);
-  } else {
-    accountEl.avatarPreview.src = uploadedAvatarKey
-      ? accountApiBase() + "/api/profile/avatar/" + encodeURIComponent(uploadedAvatarKey)
-      : avatarDataUri(preset[1]);
-  }
+  const localBlob = await getLocalAvatar(profile.id).catch(() => null);
+  uploadedAvatarKey = localBlob ? "local-avatar" : null;
+  accountEl.avatarPreview.src = localBlob ? URL.createObjectURL(localBlob) : avatarDataUri(preset[1]);
   renderAvatarPresets();
   accountEl.toggle.textContent = "👤 " + profile.displayName;
 }
@@ -685,7 +680,7 @@ async function saveAccountProfile() {
   try {
     const data = await accountRequest("/api/profile/me", {
       method: "PATCH", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ displayName: accountEl.profileNameInput.value.trim(), avatarPreset: selectedAvatarPreset, clearAvatar: !uploadedAvatarKey })
+      body: JSON.stringify({ displayName: accountEl.profileNameInput.value.trim(), avatarPreset: selectedAvatarPreset, clearAvatar: true })
     });
     renderAccountProfile({ ...data.profile, avatarKey: uploadedAvatarKey });
     accountStatus("Profile updated.");
