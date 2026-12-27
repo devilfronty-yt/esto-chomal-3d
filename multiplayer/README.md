@@ -57,3 +57,42 @@ npx wrangler deploy
 The first deploy creates the SQLite-backed `GameRoom` Durable Object class using migration `v1`. Confirm the exact production game origin in `ALLOWED_ORIGINS` before deployment. The browser lobby requires the resulting `https://...workers.dev` URL in its Server URL field.
 
 Do not change the existing Pages project or merge this branch into `main` until the two-device acceptance tests pass.
+
+## Persistent accounts and player profiles
+
+The Worker now includes:
+- Email/password registration and login (passwords are PBKDF2-HMAC-SHA-256 hashed; raw passwords are never stored).
+- Google Identity Services credential verification against Google's published signing keys and the configured Web Client ID.
+- 30-day opaque bearer sessions stored as SHA-256 hashes in D1; the browser keeps the session token in `sessionStorage`.
+- D1-backed display name and avatar preset metadata.
+- R2-backed JPG, PNG or WebP profile-photo uploads (3 MB maximum, image signature checked).
+- Player account name and avatar metadata are included in room rosters when a signed-in player joins. Guest room joins remain supported.
+- Email login attempts are throttled after repeated failures.
+
+### One-time Cloudflare setup
+
+Run these commands from `multiplayer/worker/` after `npx wrangler login`:
+
+```bash
+npx wrangler d1 create esto-chomal-accounts
+npx wrangler r2 bucket create esto-chomal-avatars
+```
+
+Copy the D1 database UUID returned by Wrangler into `database_id` in `wrangler.jsonc` (replace `REPLACE_WITH_D1_DATABASE_ID`). Create a Google OAuth **Web application** client in Google Cloud Console, add the game origin to its Authorized JavaScript origins, and set the same client ID in the Worker `GOOGLE_CLIENT_ID` variable and the in-game Google Web Client ID field.
+
+Apply the schema and deploy the isolated Worker:
+
+```bash
+npx wrangler d1 migrations apply esto-chomal-accounts --remote
+npx wrangler deploy
+```
+
+The R2 bucket must exist before deployment. The D1 migration creates `users`, `sessions`, and `auth_attempts`. The Durable Object retains room membership and game state separately.
+
+### Account security limitations before public launch
+
+- Email ownership verification and password-reset email flow are not implemented yet.
+- Add stronger per-IP throttling, session revocation controls and scheduled expired-session cleanup before broad public release.
+- Configure a restrictive Google OAuth consent screen and authorized origins.
+- Keep the D1 database ID and bucket names environment-specific; never commit API tokens or service credentials.
+- Profile photo upload is limited by MIME type, file signature and 3 MB size; add malware scanning and image re-encoding before a large public launch.
