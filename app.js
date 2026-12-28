@@ -965,7 +965,7 @@ el.btnPairMode.addEventListener('click', () => {
 for (const [pid, btn] of Object.entries(el.sideThrowBtns)) {
   btn.addEventListener('click', () => {
     if (!game || game.phase !== 'THROW' || (onlineMode && (!isOnlinePlayersTurn() || onlineActionPending))) return;
-    if (game.currentPlayer.isAI || game.currentPlayer.id !== Number(pid)) return;
+    if (game.currentPlayer.isAI || (!onlineMode && game.currentPlayer.id !== Number(pid))) return;
     handleThrow();
   });
 }
