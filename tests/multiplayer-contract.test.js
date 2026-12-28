@@ -93,3 +93,11 @@ test("WebGL preserves its drawing buffer for mobile WebView capture", async () =
   const scene = await readFile(new URL("../js/scene-3d.js", import.meta.url), "utf8");
   assert.match(scene, /preserveDrawingBuffer: true/);
 });
+
+
+test("online action lock remains active until server event animation finishes", async () => {
+  const app = await readFile(new URL("../app.js", import.meta.url), "utf8");
+  const sync = app.slice(app.indexOf("async function syncOnlineGame"), app.indexOf("function scheduleOnlineAutoRoll"));
+  assert.ok(sync.indexOf("await scene3d.animateCowrieThrow") < sync.indexOf("onlineActionPending = false;"));
+  assert.ok(sync.indexOf("await Promise.all(move.movedIds") < sync.indexOf("onlineActionPending = false;"));
+});

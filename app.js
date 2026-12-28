@@ -497,7 +497,6 @@ function renderOnlineLobby(snapshot) {
 async function syncOnlineGame(packet) {
   const snapshot = packet.snapshot;
   if (!snapshot?.state?.game) return;
-  onlineActionPending = false;
   const event = packet.event;
   if (event?.type === 'rolled' && event.roll?.faces) {
     await scene3d.animateCowrieThrow(event.roll.faces);
@@ -510,6 +509,7 @@ async function syncOnlineGame(packet) {
     }
     scene3d.hideCowries();
   }
+  onlineActionPending = false;
   onlineRoomSnapshot = snapshot;
   game = ChomalGame.fromJSON(snapshot.state.game);
   config.mode = 'online';
