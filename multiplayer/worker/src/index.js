@@ -541,8 +541,11 @@ export class GameRoom extends DurableObject {
 
   async alarm() {
     this.ctx.storage.sql.exec("UPDATE players SET reconnect_expired = 1 WHERE online = 0 AND reconnect_expired = 0 AND reconnect_deadline IS NOT NULL AND reconnect_deadline <= ?", Date.now());
-    const hostBefore = this.ctx.storage.sql.exec("SELECT host_player_id FROM room WHERE id = 1").toArray()[0]?.host_player_id || null;
-    const hostAfter = this.migrateHostIfNeeded(hostBefore);
+    const hostRow = this.ctx.storage.sql.exec(
+      "SELECT r.host_player_id, p.online FROM room r LEFT JOIN players p ON p.player_id = r.host_player_id WHERE r.id = 1"
+    ).toArray()[0];
+    const hostBefore = hostRow?.host_player_id || null;
+    const hostAfter = hostBefore && !hostRow.online ? this.migrateHostIfNeeded(hostBefore) : hostBefore;
     const snapshot = this.snapshotData();
     if (hostBefore !== hostAfter) this.broadcast({ type: "host_changed", hostPlayerId: hostAfter, snapshot });
     this.broadcast({ type: "presence_update", snapshot });
