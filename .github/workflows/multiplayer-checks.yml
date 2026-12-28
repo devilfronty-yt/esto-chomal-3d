@@ -26,3 +26,13 @@ jobs:
         run: |
           npm install --legacy-peer-deps --no-audit --no-fund
           npx vitest run --config vitest.config.js
+
+      - name: Install Playwright browser test dependencies
+        working-directory: tests/browser
+        run: npm install --no-audit --no-fund
+      - name: Install Chromium for browser tests
+        working-directory: tests/browser
+        run: npx playwright install --with-deps chromium
+      - name: Run real-browser multiplayer refresh recovery test
+        working-directory: tests/browser
+        run: npm test
