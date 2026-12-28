@@ -18,8 +18,9 @@ let onlineMode = false;
 let onlineClient = null;
 let onlinePlayerId = null;
 let onlineRoomSnapshot = null;
-let onlineAutoRollKey = null;
+let onlineActionPending = false;
 let onlineAutoRollTimer = null;
+const STAGING_MULTIPLAYER_API = "https://esto-chomal-multiplayer-staging.nb858516.workers.dev";
 
 const el = {
   hudBottom: document.getElementById('hud-bottom'),
@@ -84,8 +85,9 @@ const el = {
 const scene3d = new Scene3D(
   document.getElementById('game-canvas'),
   (playerId, tokenId) => {
-    if (!game || game.phase !== 'MOVE') return;
+    if (!game || game.phase !== 'MOVE' || onlineActionPending) return;
     if (game.currentPlayer.isAI || game.currentPlayer.id !== playerId) return;
+    if (onlineMode && onlineRoomSnapshot?.state?.playerSeats?.[playerId] !== onlinePlayerId) return;
     const valid = pairMode ? game.getPairTokens() : game.getValidTokens();
     if (!valid.some((t) => t.id === tokenId)) return;
     executeMove(tokenId);
@@ -138,6 +140,12 @@ function playerName(p, idx) {
   return `${t('player')} ${idx + 1} (${colorName})`;
 }
 
+function isOnlinePlayersTurn() {
+  if (!onlineMode) return true;
+  const seatMap = onlineRoomSnapshot?.state?.playerSeats;
+  return Boolean(seatMap && seatMap[game?.currentPlayer?.id] === onlinePlayerId);
+}
+
 function updateHUD() {
   const cp = game.currentPlayer;
   const cpIdx = game.turnIdx;
@@ -146,7 +154,8 @@ function updateHUD() {
   el.turnDot.style.background = pDef.hex;
   el.turnPlayer.textContent = playerName(cp, cpIdx);
 
-  const canThrowHuman = game.phase === 'THROW' && !cp.isAI && !onlineMode;
+  const isMyOnlineTurn = isOnlinePlayersTurn();
+  const canThrowHuman = game.phase === 'THROW' && !cp.isAI && isMyOnlineTurn;
 for (const [pid, btn] of Object.entries(el.sideThrowBtns)) {
     const isThisTurn = canThrowHuman && Number(pid) === cp.id;
     btn.classList.toggle('hidden', !isThisTurn);
@@ -154,10 +163,14 @@ for (const [pid, btn] of Object.entries(el.sideThrowBtns)) {
   }
 
   if (game.phase === 'THROW') {
-    el.turnHint.textContent = cp.isAI ? t('aiThinking') : t('yourTurnThrow');
+    el.turnHint.textContent = cp.isAI ? t('aiThinking') : (onlineMode && !isMyOnlineTurn
+      ? (lang === 'gu' ? `${playerName(cp, cpIdx)} નો દાવ ચાલી રહ્યો છે...` : `${playerName(cp, cpIdx)} is taking a turn...`)
+      : t('yourTurnThrow'));
     el.rollBadge.classList.add('hidden');
   } else if (game.phase === 'MOVE') {
-    el.turnHint.textContent = cp.isAI ? t('aiThinking') : t('selectToken');
+    el.turnHint.textContent = cp.isAI ? t('aiThinking') : (onlineMode && !isMyOnlineTurn
+      ? (lang === 'gu' ? `${playerName(cp, cpIdx)} નો દાવ ચાલી રહ્યો છે...` : `${playerName(cp, cpIdx)} is moving...`)
+      : t('selectToken'));
     el.rollBadge.classList.remove('hidden');
     el.rollNum.textContent = game.currentRoll;
     el.rollLabel.textContent = game.currentRoll === 8 ? 'ISTO' : game.currentRoll === 4 ? 'CHOKO' : '';
@@ -207,6 +220,21 @@ function startNewGame() {
 
 async function handleThrow() {
   if (!game || game.phase !== 'THROW') return;
+  if (onlineMode) {
+    if (!isOnlinePlayersTurn() || onlineActionPending) return;
+    if (!onlineClient) { setOnlineStatus('WEBSOCKET_NOT_CONNECTED'); return; }
+    onlineActionPending = true;
+    for (const btn of Object.values(el.sideThrowBtns)) btn.disabled = true;
+    try {
+      onlineClient.roll();
+      setOnlineStatus(lang === 'gu' ? 'તમારી કોડીનો દાવ સર્વર પર મોકલાયો છે...' : 'Cowrie throw sent to server...');
+    } catch (error) {
+      onlineActionPending = false;
+      updateHUD();
+      setOnlineStatus(error.message || 'ROLL_SEND_FAILED');
+    }
+    return;
+  }
   game.phase = 'ANIMATING';
   for (const btn of Object.values(el.sideThrowBtns)) {
     btn.disabled = true;
@@ -282,6 +310,27 @@ async function handleThrow() {
 }
 
 async function executeMove(tokenId) {
+  if (onlineMode) {
+    if (!game || game.phase !== 'MOVE' || !isOnlinePlayersTurn() || onlineActionPending) return;
+    if (!onlineClient) { setOnlineStatus('WEBSOCKET_NOT_CONNECTED'); return; }
+    const usePair = pairMode;
+    onlineActionPending = true;
+    pairMode = false;
+    el.btnPairMode.classList.add('hidden');
+    scene3d.setHighlights(-1, []);
+    try {
+      onlineClient.move(tokenId, usePair);
+      setOnlineStatus(lang === 'gu' ? 'ચાલ સર્વર પર મોકલાઈ રહી છે...' : 'Move sent to server...');
+    } catch (error) {
+      onlineActionPending = false;
+      setOnlineStatus(error.message || 'MOVE_SEND_FAILED');
+      const valid = game.getValidTokens();
+      const pairs = game.getPairTokens();
+      scene3d.setHighlights(game.currentPlayer.id, usePair ? pairs.map((token) => token.id) : valid.map((token) => token.id));
+      updateHUD();
+    }
+    return;
+  }
   game.phase = 'ANIMATING';
   el.btnPairMode.classList.add('hidden');
   scene3d.setHighlights(-1, []);
@@ -448,6 +497,7 @@ function renderOnlineLobby(snapshot) {
 async function syncOnlineGame(packet) {
   const snapshot = packet.snapshot;
   if (!snapshot?.state?.game) return;
+  onlineActionPending = false;
   const event = packet.event;
   if (event?.type === 'rolled' && event.roll?.faces) {
     await scene3d.animateCowrieThrow(event.roll.faces);
@@ -474,7 +524,9 @@ async function syncOnlineGame(packet) {
     const valid = game.getValidTokens();
     const pairs = game.getPairTokens();
     scene3d.setHighlights(game.currentPlayer.id, valid.length ? valid.map((token) => token.id) : pairs.map((token) => token.id));
-    if (!valid.length && pairs.length) {
+    if (valid.length === 1 && pairs.length === 0) {
+      setTimeout(() => executeMove(valid[0].id), 320);
+    } else if (!valid.length && pairs.length) {
       pairMode = true;
       el.btnPairMode.classList.remove('hidden');
       el.btnPairMode.classList.add('active');
@@ -494,24 +546,7 @@ async function syncOnlineGame(packet) {
 }
 
 function scheduleOnlineAutoRoll() {
-  if (!onlineMode || !game || game.phase !== 'THROW' || !onlineClient || !onlineRoomSnapshot?.state?.playerSeats) return;
-  const activeSeat = onlineRoomSnapshot.state.playerSeats[game.currentPlayer.id];
-  if (!activeSeat || activeSeat !== onlinePlayerId) return;
-  const revision = Number(onlineRoomSnapshot.state.revision || 0);
-  const key = `${revision}:${game.turnIdx}:${activeSeat}`;
-  if (onlineAutoRollKey === key) return;
-  onlineAutoRollKey = key;
-  clearTimeout(onlineAutoRollTimer);
-  onlineAutoRollTimer = setTimeout(() => {
-    if (!onlineMode || !game || game.phase !== 'THROW' || !onlineClient) return;
-    try {
-      onlineClient.roll();
-      setOnlineStatus('ડાઇસ આપમેળે રોલ થઈ રહ્યો છે…');
-    } catch (error) {
-      onlineAutoRollKey = null;
-      setOnlineStatus(error.message || 'AUTO_ROLL_FAILED');
-    }
-  }, 500);
+  // Online cowrie throws are always initiated by the active player.
 }
 
 function attachOnlineClient(client) {
@@ -534,7 +569,6 @@ function attachOnlineClient(client) {
   client.addEventListener('game_started', (event) => syncOnlineGame(event.detail));
   client.addEventListener('game_state', (event) => syncOnlineGame(event.detail));
   client.addEventListener('error', (event) => {
-    onlineAutoRollKey = null;
     if (event.detail.code === 'RECONNECT_EXPIRED') { clearOnlineRoomSession(); setOnlineStatus('Reconnect window expired. This seat can no longer reconnect.'); }
     else setOnlineStatus(event.detail.message || event.detail.code || 'Server error');
   });
@@ -542,15 +576,14 @@ function attachOnlineClient(client) {
   client.addEventListener('reconnecting', (event) => setOnlineStatus('Connection lost. Reconnecting (attempt ' + event.detail.attempt + ')...'));
   client.addEventListener('reconnectexpired', () => setOnlineStatus('Reconnect window expired. Your seat remains reserved in this match; contact the host.'));
   client.addEventListener('disconnected', (event) => {
-    clearTimeout(onlineAutoRollTimer);
-    onlineAutoRollKey = null;
     if (!event.detail.intentional) setOnlineStatus('Disconnected. Automatic reconnect is being attempted...');
   });
   client.connect();
 }
 
 async function enterOnlineRoom(roomCode, create = false) {
-  const apiBase = el.onlineApiBase.value.trim();
+  const apiBase = el.onlineApiBase.value.trim().replace(/\/$/, '');
+  if (apiBase !== STAGING_MULTIPLAYER_API) throw new Error('This multiplayer-dev build is isolated to the Staging Worker. Set the Worker URL to ' + STAGING_MULTIPLAYER_API);
   const displayName = el.onlinePlayerName.value.trim().slice(0, 20) || 'Guest';
   if (!apiBase) throw new Error('Enter the deployed Multiplayer Worker URL first.');
   if (!/^https:\/\//i.test(apiBase)) throw new Error('Worker URL must start with https://');
@@ -577,6 +610,11 @@ async function enterOnlineRoom(roomCode, create = false) {
 async function restoreOnlineRoomSession() {
   const saved = loadOnlineRoomSession();
   if (!saved) return;
+  if (String(saved.apiBase || '').replace(/\/$/, '') !== STAGING_MULTIPLAYER_API) {
+    el.onlineApiBase.value = STAGING_MULTIPLAYER_API;
+    setOnlineStatus('A saved room belongs to a different Worker. It was not restored; join or create a room on the isolated Staging Worker.');
+    return;
+  }
   let invalidSession = false;
   try {
     const snapshotResponse = await fetch(`${saved.apiBase}/api/rooms/${encodeURIComponent(saved.roomCode)}`);
@@ -881,7 +919,7 @@ el.btnMenu.addEventListener('click', () => {
   sound.startMusic();
 });
 el.btnPairMode.addEventListener('click', () => {
-  if (!game || game.phase !== 'MOVE' || game.currentPlayer.isAI) return;
+  if (!game || game.phase !== 'MOVE' || game.currentPlayer.isAI || (onlineMode && (!isOnlinePlayersTurn() || onlineActionPending))) return;
   const pairValid = game.getPairTokens();
   const valid = game.getValidTokens();
   if (pairValid.length === 0) return;
@@ -896,7 +934,7 @@ el.btnPairMode.addEventListener('click', () => {
 
 for (const [pid, btn] of Object.entries(el.sideThrowBtns)) {
   btn.addEventListener('click', () => {
-    if (!game || game.phase !== 'THROW') return;
+    if (!game || game.phase !== 'THROW' || (onlineMode && (!isOnlinePlayersTurn() || onlineActionPending))) return;
     if (game.currentPlayer.isAI || game.currentPlayer.id !== Number(pid)) return;
     handleThrow();
   });

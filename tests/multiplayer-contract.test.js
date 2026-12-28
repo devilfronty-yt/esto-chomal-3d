@@ -54,3 +54,30 @@ test("client starts a fresh reconnect window after an authenticated socket later
   assert.match(client, /if \(!this\.reconnectDeadline\) this\.reconnectDeadline = Date\.now\(\) \+ this\.reconnectWindowMs/);
   assert.match(client, /packet\.code === "RECONNECT_EXPIRED"/);
 });
+
+
+test("online frontend is isolated to the staging Worker", async () => {
+  const app = await readFile(new URL("../app.js", import.meta.url), "utf8");
+  const html = await readFile(new URL("../index.html", import.meta.url), "utf8");
+  assert.match(app, /STAGING_MULTIPLAYER_API = "https:\/\/esto-chomal-multiplayer-staging\.nb858516\.workers\.dev"/);
+  assert.match(app, /apiBase !== STAGING_MULTIPLAYER_API/);
+  assert.match(html, /value="https:\/\/esto-chomal-multiplayer-staging\.nb858516\.workers\.dev"/);
+});
+
+test("online moves and cowrie throws are sent to the authoritative server", async () => {
+  const app = await readFile(new URL("../app.js", import.meta.url), "utf8");
+  const move = app.slice(app.indexOf("async function executeMove"), app.indexOf("game.phase = 'ANIMATING';", app.indexOf("async function executeMove")));
+  assert.match(move, /onlineClient\.move\(tokenId, usePair\)/);
+  assert.doesNotMatch(move, /game\.move(Token|Pair)\(/);
+  const roll = app.slice(app.indexOf("async function handleThrow"), app.indexOf("game.phase = 'ANIMATING';", app.indexOf("async function handleThrow")));
+  assert.match(roll, /onlineClient\.roll\(\)/);
+  assert.doesNotMatch(roll, /game\.rollCowries\(\)/);
+});
+
+test("online turn ownership is checked and automatic rolls are disabled", async () => {
+  const app = await readFile(new URL("../app.js", import.meta.url), "utf8");
+  assert.match(app, /playerSeats\?\.\[playerId\] !== onlinePlayerId/);
+  assert.match(app, /function isOnlinePlayersTurn\(\)/);
+  assert.match(app, /onlineMode && !isMyOnlineTurn/);
+  assert.match(app, /function scheduleOnlineAutoRoll\(\) \{\s*\/\/ Online cowrie throws are always initiated by the active player\./);
+});
