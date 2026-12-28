@@ -1,0 +1,12 @@
+{
+  "name": "esto-chomal-multiplayer-worker-tests",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test:runtime": "vitest run --config vitest.config.js"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "^1.9.1",
+    "vitest": "^4.1.0"
+  }
+}
