@@ -86,7 +86,7 @@ test("online turn ownership is checked and automatic rolls are disabled", async 
 test("mobile HTML removes the stray escaped newline and opts into safe-area viewport", async () => {
   const html = await readFile(new URL("../index.html", import.meta.url), "utf8");
   assert.match(html, /viewport-fit=cover/);
-  assert.doesNotMatch(html, /<\\/script>\\\\n<\\/body>/);
+  assert.equal(html.includes("</script>\\n</body>"), false);
 });
 
 test("WebGL preserves its drawing buffer for mobile WebView capture", async () => {
