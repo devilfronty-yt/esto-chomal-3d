@@ -136,10 +136,13 @@ test("online sync fast-forwards authoritative snapshots while suppressing overla
  assert.ok(app.includes("scene3d.updateTokenPositions(game);"));
 });
 
-test("WebGL canvas uses an opaque clear surface for mobile WebViews", async () => {
+test("WebGL canvas stays transparent so the lobby background remains visible", async () => {
  const scene = await readFile(new URL("../js/scene-3d.js", import.meta.url), "utf8");
- assert.ok(scene.includes("alpha: false"));
- assert.ok(scene.includes("this.scene.background = new THREE.Color(0x140c08)"));
+ const css = await readFile(new URL("../style.css", import.meta.url), "utf8");
+ assert.ok(scene.includes("alpha: true"));
+ assert.ok(scene.includes("this.scene.background = null"));
+ assert.ok(scene.includes("this.renderer.setClearColor(0x000000, 0)"));
+ assert.match(css, /#game-canvas[\\s\\S]*url\\('assets\\/lobby_bg\\.jpg'\\)/);
 });
 
 
