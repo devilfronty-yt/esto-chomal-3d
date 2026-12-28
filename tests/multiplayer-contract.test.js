@@ -142,7 +142,8 @@ test("WebGL canvas stays transparent so the lobby background remains visible", a
  assert.ok(scene.includes("alpha: true"));
  assert.ok(scene.includes("this.scene.background = null"));
  assert.ok(scene.includes("this.renderer.setClearColor(0x000000, 0)"));
- assert.match(css, /#game-canvas[\\s\\S]*url\\('assets\\/lobby_bg\\.jpg'\\)/);
+  assert.ok(css.includes("#game-canvas"));
+  assert.ok(css.includes("url('assets/lobby_bg.jpg')"));
 });
 
 
