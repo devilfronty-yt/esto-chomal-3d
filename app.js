@@ -569,6 +569,8 @@ function attachOnlineClient(client) {
   client.addEventListener('game_started', (event) => syncOnlineGame(event.detail));
   client.addEventListener('game_state', (event) => syncOnlineGame(event.detail));
   client.addEventListener('error', (event) => {
+    onlineActionPending = false;
+    if (game) updateHUD();
     if (event.detail.code === 'RECONNECT_EXPIRED') { clearOnlineRoomSession(); setOnlineStatus('Reconnect window expired. This seat can no longer reconnect.'); }
     else setOnlineStatus(event.detail.message || event.detail.code || 'Server error');
   });

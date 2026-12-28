@@ -81,3 +81,15 @@ test("online turn ownership is checked and automatic rolls are disabled", async 
   assert.match(app, /onlineMode && !isMyOnlineTurn/);
   assert.match(app, /function scheduleOnlineAutoRoll\(\) \{\s*\/\/ Online cowrie throws are always initiated by the active player\./);
 });
+
+
+test("mobile HTML removes the stray escaped newline and opts into safe-area viewport", async () => {
+  const html = await readFile(new URL("../index.html", import.meta.url), "utf8");
+  assert.match(html, /viewport-fit=cover/);
+  assert.doesNotMatch(html, /<\\/script>\\\\n<\\/body>/);
+});
+
+test("WebGL preserves its drawing buffer for mobile WebView capture", async () => {
+  const scene = await readFile(new URL("../js/scene-3d.js", import.meta.url), "utf8");
+  assert.match(scene, /preserveDrawingBuffer: true/);
+});
