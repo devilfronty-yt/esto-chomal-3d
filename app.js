@@ -23,7 +23,7 @@ let onlineAutoRollTimer = null;
 let onlineSyncGeneration = 0;
 let onlineLatestRevision = -1;
 let onlineAnimationInFlight = false;
-const STAGING_MULTIPLAYER_API = "https://esto-chomal-multiplayer-staging.nb858516.workers.dev";
+const STAGING_MULTIPLAYER_API = "https://esto-chomal-multiplayer.nb858516.workers.dev";
 
 const el = {
   hudBottom: document.getElementById('hud-bottom'),
