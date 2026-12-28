@@ -356,6 +356,7 @@ export class GameRoom extends DurableObject {
     const players = this.ctx.storage.sql.exec("SELECT player_id, display_name, ready FROM players ORDER BY joined_at").toArray();
     if (players.length < 2) return { ok: false, code: "NEED_AT_LEAST_TWO_PLAYERS" };
     if (players[0].player_id !== requesterId) return { ok: false, code: "HOST_ONLY" };
+    if (players.some((player) => !player.ready)) return { ok: false, code: "PLAYERS_NOT_READY" };
     const count = players.length;
     const random = () => {
       const bytes = new Uint32Array(1);
@@ -434,7 +435,9 @@ export class GameRoom extends DurableObject {
   snapshotData() {
     const room = this.ctx.storage.sql.exec("SELECT code, player_limit, status, created_at, state_json FROM room WHERE id = 1").toArray()[0];
     if (!room) return null;
-    const players = this.ctx.storage.sql.exec("SELECT player_id, display_name, joined_at, ready, user_id, avatar_key, avatar_preset FROM players ORDER BY joined_at").toArray();
+    // Expose only fields required by the public lobby. Account identifiers and
+    // private storage keys must never be broadcast to other room participants.
+    const players = this.ctx.storage.sql.exec("SELECT player_id, display_name, joined_at, ready, avatar_preset FROM players ORDER BY joined_at").toArray();
     return { roomCode: room.code, playerLimit: room.player_limit, status: room.status, createdAt: room.created_at, players, state: JSON.parse(room.state_json) };
   }
 
