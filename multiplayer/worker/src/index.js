@@ -4,6 +4,11 @@ import { ChomalGame } from "../../../js/game-logic.js";
 const JSON_HEADERS = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" };
 const ROOM_CODE = /^[A-Z0-9]{6}$/;
 const MAX_PLAYERS = 4;
+const MAX_ROOM_SOCKETS = 16;
+const MESSAGE_RATE_LIMIT = 60;
+const MESSAGE_RATE_WINDOW_MS = 10_000;
+const ACTION_RATE_LIMIT = 8;
+const ACTION_RATE_WINDOW_MS = 5_000;
 
 const SESSION_DAYS = 30;
 const PASSWORD_ITERATIONS = 210000;
@@ -282,7 +287,13 @@ export class GameRoom extends DurableObject {
           player_limit INTEGER NOT NULL,
           status TEXT NOT NULL,
           created_at INTEGER NOT NULL,
-          state_json TEXT NOT NULL
+          state_json TEXT NOT NULL,
+          host_player_id TEXT
+        );
+        CREATE TABLE IF NOT EXISTS player_rate_limits (
+          rate_key TEXT PRIMARY KEY,
+          window_started INTEGER NOT NULL,
+          request_count INTEGER NOT NULL
         );
         CREATE TABLE IF NOT EXISTS players (
           player_id TEXT PRIMARY KEY,
@@ -304,6 +315,7 @@ export class GameRoom extends DurableObject {
           resulting_revision INTEGER NOT NULL
         );
       `);
+      try { this.ctx.storage.sql.exec("ALTER TABLE room ADD COLUMN host_player_id TEXT"); } catch {}
     });
   }
 
@@ -321,7 +333,7 @@ export class GameRoom extends DurableObject {
     if (existing) return json({ error: "ROOM_ALREADY_EXISTS" }, 409);
     const initial = { schema: 1, phase: "LOBBY", revision: 0, currentTurn: null, game: null };
     this.ctx.storage.sql.exec(
-      "INSERT INTO room (id, code, player_limit, status, created_at, state_json) VALUES (1, ?, ?, 'LOBBY', ?, ?)",
+      "INSERT INTO room (id, code, player_limit, status, created_at, state_json, host_player_id) VALUES (1, ?, ?, 'LOBBY', ?, ?, NULL)",
       roomCode, playerCount, Date.now(), JSON.stringify(initial)
     );
     return json({ roomCode, playerLimit: playerCount, status: "LOBBY" }, 201);
@@ -342,6 +354,10 @@ export class GameRoom extends DurableObject {
       this.ctx.storage.sql.exec(
         "INSERT INTO players (player_id, display_name, token_hash, joined_at, ready, user_id, avatar_key, avatar_preset) VALUES (?, ?, ?, ?, 0, ?, ?, ?)",
         playerId, displayName, tokenHash, Date.now(), account?.userId || null, account?.avatarKey || null, account?.avatarPreset || "avatar-01"
+      );
+      this.ctx.storage.sql.exec(
+        "UPDATE room SET host_player_id = COALESCE(host_player_id, ?) WHERE id = 1",
+        playerId
       );
       return { ok: true };
     });
@@ -370,7 +386,8 @@ export class GameRoom extends DurableObject {
     if (current.game) return { ok: false, code: "GAME_ALREADY_STARTED" };
     const players = this.ctx.storage.sql.exec("SELECT player_id, display_name, ready FROM players ORDER BY joined_at").toArray();
     if (players.length < 2) return { ok: false, code: "NEED_AT_LEAST_TWO_PLAYERS" };
-    if (players[0].player_id !== requesterId) return { ok: false, code: "HOST_ONLY" };
+    const hostPlayerId = room.host_player_id || players[0].player_id;
+    if (hostPlayerId !== requesterId) return { ok: false, code: "HOST_ONLY" };
     if (players.some((player) => !player.ready)) return { ok: false, code: "PLAYERS_NOT_READY" };
     const count = players.length;
     const random = () => {
@@ -463,13 +480,13 @@ export class GameRoom extends DurableObject {
   }
 
   snapshotData() {
-    const room = this.ctx.storage.sql.exec("SELECT code, player_limit, status, created_at, state_json FROM room WHERE id = 1").toArray()[0];
+    const room = this.ctx.storage.sql.exec("SELECT code, player_limit, status, created_at, state_json, host_player_id FROM room WHERE id = 1").toArray()[0];
     if (!room) return null;
     // Expose only fields required by the public lobby. Account identifiers and
     // private storage keys must never be broadcast to other room participants.
     const players = this.ctx.storage.sql.exec("SELECT player_id, display_name, joined_at, ready, avatar_preset, online, reconnect_deadline FROM players ORDER BY joined_at").toArray()
       .map((player) => ({ ...player, connectionStatus: player.online ? "online" : player.reconnect_expired ? "offline" : player.reconnect_deadline && Number(player.reconnect_deadline) > Date.now() ? "reconnecting" : "offline" }));
-    return { roomCode: room.code, playerLimit: room.player_limit, status: room.status, createdAt: room.created_at, players, state: JSON.parse(room.state_json) };
+    return { roomCode: room.code, playerLimit: room.player_limit, status: room.status, createdAt: room.created_at, hostPlayerId: room.host_player_id || players[0]?.player_id || null, players, state: JSON.parse(room.state_json) };
   }
 
   snapshot() {
@@ -478,10 +495,42 @@ export class GameRoom extends DurableObject {
   }
 
   connect() {
+    if (this.ctx.getWebSockets().length >= MAX_ROOM_SOCKETS) return json({ error: "ROOM_CONNECTION_LIMIT" }, 429);
     const [client, server] = Object.values(new WebSocketPair());
     this.ctx.acceptWebSocket(server);
     server.serializeAttachment({ authenticated: false, playerId: null });
     return new Response(null, { status: 101, webSocket: client });
+  }
+
+  consumeRateLimit(rateKey, limit, windowMs) {
+    return this.ctx.storage.transactionSync(() => {
+      const now = Date.now();
+      const row = this.ctx.storage.sql.exec(
+        "SELECT window_started, request_count FROM player_rate_limits WHERE rate_key = ?",
+        rateKey
+      ).toArray()[0];
+      const active = row && now - Number(row.window_started) < windowMs;
+      const count = active ? Number(row.request_count) : 0;
+      if (count >= limit) return false;
+      this.ctx.storage.sql.exec(
+        "INSERT INTO player_rate_limits (rate_key, window_started, request_count) VALUES (?, ?, 1) ON CONFLICT(rate_key) DO UPDATE SET window_started = excluded.window_started, request_count = excluded.request_count",
+        rateKey, active ? Number(row.window_started) : now
+      );
+      return true;
+    });
+  }
+
+  migrateHostIfNeeded(departingPlayerId = null) {
+    const room = this.loadRoom();
+    if (!room) return null;
+    const currentHost = this.ctx.storage.sql.exec("SELECT host_player_id FROM room WHERE id = 1").toArray()[0]?.host_player_id || null;
+    if (currentHost && currentHost !== departingPlayerId) return currentHost;
+    const successor = this.ctx.storage.sql.exec(
+      "SELECT player_id FROM players WHERE online = 1 AND player_id != ? ORDER BY joined_at, player_id LIMIT 1",
+      departingPlayerId || ""
+    ).toArray()[0]?.player_id || null;
+    this.ctx.storage.sql.exec("UPDATE room SET host_player_id = ? WHERE id = 1", successor);
+    return successor;
   }
 
   async scheduleReconnectExpiry() {
@@ -492,7 +541,11 @@ export class GameRoom extends DurableObject {
 
   async alarm() {
     this.ctx.storage.sql.exec("UPDATE players SET reconnect_expired = 1 WHERE online = 0 AND reconnect_expired = 0 AND reconnect_deadline IS NOT NULL AND reconnect_deadline <= ?", Date.now());
-    this.broadcast({ type: "presence_update", snapshot: this.snapshotData() });
+    const hostBefore = this.ctx.storage.sql.exec("SELECT host_player_id FROM room WHERE id = 1").toArray()[0]?.host_player_id || null;
+    const hostAfter = this.migrateHostIfNeeded(hostBefore);
+    const snapshot = this.snapshotData();
+    if (hostBefore !== hostAfter) this.broadcast({ type: "host_changed", hostPlayerId: hostAfter, snapshot });
+    this.broadcast({ type: "presence_update", snapshot });
     await this.scheduleReconnectExpiry();
   }
 
@@ -516,12 +569,27 @@ export class GameRoom extends DurableObject {
       }
       ws.serializeAttachment({ authenticated: true, playerId: player.player_id });
       this.ctx.storage.sql.exec("UPDATE players SET online = 1, reconnect_deadline = NULL, reconnect_expired = 0 WHERE player_id = ?", player.player_id);
-      ws.send(JSON.stringify({ type: "authenticated", playerId: player.player_id, snapshot: this.snapshotData(), reconnected: Boolean(player.reconnect_deadline) }));
+      const previousHost = this.ctx.storage.sql.exec("SELECT host_player_id FROM room WHERE id = 1").toArray()[0]?.host_player_id || null;
+      const currentHost = previousHost || this.migrateHostIfNeeded(null) || player.player_id;
+      if (!previousHost) this.ctx.storage.sql.exec("UPDATE room SET host_player_id = ? WHERE id = 1", currentHost);
+      const currentSnapshot = this.snapshotData();
+      if (previousHost !== currentHost) this.broadcast({ type: "host_changed", hostPlayerId: currentHost, snapshot: currentSnapshot });
+      ws.send(JSON.stringify({ type: "authenticated", playerId: player.player_id, snapshot: currentSnapshot, reconnected: Boolean(player.reconnect_deadline) }));
       this.broadcast({ type: "presence_update", snapshot: this.snapshotData() });
       await this.scheduleReconnectExpiry();
       return;
     }
 
+    if (!this.consumeRateLimit(`message:${attachment.playerId}`, MESSAGE_RATE_LIMIT, MESSAGE_RATE_WINDOW_MS)) {
+      this.sendError(ws, "RATE_LIMITED");
+      try { ws.close(4429, "Message rate limit exceeded"); } catch {}
+      return;
+    }
+    if (packet.type === "game_action" && !this.consumeRateLimit(`action:${attachment.playerId}`, ACTION_RATE_LIMIT, ACTION_RATE_WINDOW_MS)) {
+      this.sendError(ws, "ACTION_RATE_LIMITED");
+      try { ws.close(4429, "Game action rate limit exceeded"); } catch {}
+      return;
+    }
     if (packet.type === "ping") {
       ws.send(JSON.stringify({ type: "pong", at: Date.now() }));
       return;
@@ -562,7 +630,11 @@ export class GameRoom extends DurableObject {
       });
       if (!stillConnected) {
         this.ctx.storage.sql.exec("UPDATE players SET online = 0, reconnect_deadline = ? WHERE player_id = ?", Date.now() + 60000, attachment.playerId);
-        this.broadcast({ type: "presence_update", snapshot: this.snapshotData() });
+        const hostBefore = this.ctx.storage.sql.exec("SELECT host_player_id FROM room WHERE id = 1").toArray()[0]?.host_player_id || null;
+        const hostAfter = hostBefore === attachment.playerId ? this.migrateHostIfNeeded(attachment.playerId) : hostBefore;
+        const snapshot = this.snapshotData();
+        if (hostBefore !== hostAfter) this.broadcast({ type: "host_changed", hostPlayerId: hostAfter, snapshot });
+        this.broadcast({ type: "presence_update", snapshot });
         await this.scheduleReconnectExpiry();
       }
     }
