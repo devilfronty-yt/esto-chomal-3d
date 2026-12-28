@@ -4,6 +4,7 @@ import { ChomalGame, PLAYER_DEFS } from './js/game-logic.js';
 import { Scene3D } from './js/scene-3d.js';
 import { Intro3D } from './js/intro-3d.js';
 import { ChomalMultiplayerClient } from './multiplayer/client.js';
+import { saveOnlineRoomSession, loadOnlineRoomSession, clearOnlineRoomSession } from './multiplayer/session-store.js';
 import { saveLocalAvatar, getLocalAvatar, deleteLocalAvatar } from './multiplayer/avatar-store.js';
 
 const AG = window.AntiGem;
@@ -516,8 +517,9 @@ function attachOnlineClient(client) {
   client.addEventListener('authenticated', (event) => {
     const packet = event.detail;
     onlinePlayerId = packet.playerId;
-    renderOnlineLobby(packet.snapshot);
-    setOnlineStatus('Connected to room. Mark yourself ready when everyone has joined.');
+    if (packet.snapshot?.state?.game) syncOnlineGame({ snapshot: packet.snapshot });
+    else renderOnlineLobby(packet.snapshot);
+    setOnlineStatus(packet.snapshot?.state?.game ? 'Reconnected. Restored the authoritative match state.' : 'Connected to room. Mark yourself ready when everyone has joined.');
   });
   client.addEventListener('lobby_update', (event) => renderOnlineLobby(event.detail.snapshot));
   client.addEventListener('presence_update', (event) => renderOnlineLobby(event.detail.snapshot));
@@ -526,7 +528,7 @@ function attachOnlineClient(client) {
   client.addEventListener('game_state', (event) => syncOnlineGame(event.detail));
   client.addEventListener('error', (event) => {
     onlineAutoRollKey = null;
-    if (event.detail.code === 'RECONNECT_EXPIRED') setOnlineStatus('Reconnect window expired. This seat can no longer reconnect.');
+    if (event.detail.code === 'RECONNECT_EXPIRED') { clearOnlineRoomSession(); setOnlineStatus('Reconnect window expired. This seat can no longer reconnect.'); }
     else setOnlineStatus(event.detail.message || event.detail.code || 'Server error');
   });
   client.addEventListener('connectionerror', () => setOnlineStatus('Connection interrupted. Reconnecting...'));
@@ -556,6 +558,7 @@ async function enterOnlineRoom(roomCode, create = false) {
   onlineMode = true;
   onlinePlayerId = joined.playerId;
   onlineRoomSnapshot = null;
+  saveOnlineRoomSession({ apiBase, roomCode: joined.roomCode, playerId: joined.playerId, token: joined.token });
   el.onlineRoomCode.value = joined.roomCode;
   el.onlineRoomCodeDisplay.textContent = joined.roomCode;
   const client = new ChomalMultiplayerClient({ apiBase, roomCode: joined.roomCode, playerId: joined.playerId, token: joined.token });
@@ -563,7 +566,35 @@ async function enterOnlineRoom(roomCode, create = false) {
   setOnlineStatus('Joining room and connecting WebSocket...');
 }
 
+
+async function restoreOnlineRoomSession() {
+  const saved = loadOnlineRoomSession();
+  if (!saved) return;
+  try {
+    const snapshotResponse = await fetch(`${saved.apiBase}/api/rooms/${encodeURIComponent(saved.roomCode)}`);
+    if (!snapshotResponse.ok) throw new Error("ROOM_NOT_AVAILABLE");
+    const snapshot = await snapshotResponse.json();
+    const playerExists = snapshot.players?.some((player) => player.player_id === saved.playerId);
+    if (!playerExists) throw new Error("ROOM_SEAT_NOT_FOUND");
+    el.onlineApiBase.value = saved.apiBase;
+    el.onlineRoomCode.value = saved.roomCode;
+    el.onlineRoomCodeDisplay.textContent = saved.roomCode;
+    el.onlinePanel.classList.remove("hidden");
+    el.onlineLobby.classList.remove("hidden");
+    onlineMode = true;
+    onlinePlayerId = saved.playerId;
+    onlineRoomSnapshot = snapshot;
+    const client = new ChomalMultiplayerClient(saved);
+    attachOnlineClient(client);
+    setOnlineStatus("Restoring your room session and reconnecting...");
+  } catch {
+    clearOnlineRoomSession();
+    setOnlineStatus("Previous room session is no longer available. Join again with a room code.");
+  }
+}
+
 function leaveOnlineRoom() {
+  clearOnlineRoomSession();
   clearTimeout(onlineAutoRollTimer);
   onlineAutoRollKey = null;
   if (onlineClient) onlineClient.disconnect();
@@ -931,7 +962,7 @@ async function runOpeningSequence() {
       clearInterval(timer);
       setTimeout(() => {
         el.loadingScreen.classList.add('hidden');
-        el.setupModal.classList.remove('hidden');
+        if (!onlineMode) el.setupModal.classList.remove('hidden');
         sound.startMusic();
       }, 220);
     }
@@ -939,5 +970,6 @@ async function runOpeningSequence() {
 }
 
 applyLang();
+restoreOnlineRoomSession();
 runOpeningSequence();
 window.__testBomb = triggerBombCelebration;
