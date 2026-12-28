@@ -367,7 +367,7 @@ export class GameRoom extends DurableObject {
   }
 
   loadRoom() {
-    return this.ctx.storage.sql.exec("SELECT code, player_limit, status, created_at, state_json FROM room WHERE id = 1").toArray()[0];
+    return this.ctx.storage.sql.exec("SELECT code, player_limit, status, created_at, state_json, host_player_id FROM room WHERE id = 1").toArray()[0];
   }
 
   saveGame(game, status = "PLAYING", playerSeats = null) {
