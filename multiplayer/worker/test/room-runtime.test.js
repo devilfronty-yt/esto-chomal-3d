@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
-import { runDurableObjectAlarm, SELF } from "cloudflare:test";
-import { describe, expect, it, vi } from "vitest";
+import { runDurableObjectAlarm, runInDurableObject, SELF } from "cloudflare:test";
+import { describe, expect, it } from "vitest";
 
 describe("multiplayer Worker + Durable Object runtime", () => {
   it("creates a SQLite-backed room, admits players, and exposes a sanitized snapshot", async () => {
@@ -251,13 +251,16 @@ describe("Durable Object reconnect expiry alarm", () => {
     await reconnectingPresence;
 
     const roomStub = env.GAME_ROOMS.getByName(roomCode);
-    const originalNow = Date.now;
-    try {
-      vi.setSystemTime(originalNow() + 61000);
-      expect(await runDurableObjectAlarm(roomStub)).toBe(true);
-    } finally {
-      vi.setSystemTime(originalNow());
-    }
+    await runInDurableObject(roomStub, async (_instance, state) => {
+      const expiredDeadline = Date.now() - 1;
+      state.storage.sql.exec(
+        "UPDATE players SET reconnect_deadline = ?, reconnect_expired = 0 WHERE player_id = ?",
+        expiredDeadline,
+        player.playerId
+      );
+      await state.storage.setAlarm(expiredDeadline);
+    });
+    expect(await runDurableObjectAlarm(roomStub)).toBe(true);
 
     const snapshotResponse = await SELF.fetch(`https://game.test/api/rooms/${roomCode}`);
     expect(snapshotResponse.status).toBe(200);
