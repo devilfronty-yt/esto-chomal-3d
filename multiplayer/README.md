@@ -9,7 +9,7 @@ This directory is an isolated Cloudflare Worker + Durable Object backend. It is 
 - Join lobby with a one-time random reconnect token.
 - Durable Object SQLite persistence for room and lobby state.
 - Hibernatable WebSocket connections.
-- Authenticated lobby snapshots and ready-state updates.
+- Authenticated lobby snapshots and ready-state updates; the host can start only after every joined player is ready.
 - Server-authoritative start, cowrie roll and legal token-move validation using the existing `ChomalGame` rules module.
 - Browser lobby controls for creating/joining rooms, readiness, host start and live player roster.
 - Browser client synchronization for authoritative roll and move snapshots.
@@ -20,7 +20,7 @@ This directory is an isolated Cloudflare Worker + Durable Object backend. It is 
 - `GET /health`
 - `POST /api/rooms` — JSON: `{"playerCount":2|3|4}`
 - `POST /api/rooms/:CODE/join` — JSON: `{"displayName":"Guest"}`
-- `GET /api/rooms/:CODE`
+- `GET /api/rooms/:CODE` — public lobby snapshot containing player IDs, display names, join times, ready flags and avatar presets only; account IDs and private avatar storage keys are not exposed.
 - `GET /api/rooms/:CODE/ws` — WebSocket; first frame must be `{"type":"auth","token":"..."}`
 - Authenticated WebSocket messages: `{"type":"ping"}`, `{"type":"ready","ready":true|false}`, `{"type":"start_game"}` (host only; all joined players must be ready), `{"type":"game_action","action":{"type":"roll"}}`, and `{"type":"game_action","action":{"type":"move","tokenId":0,"pair":false}}`.
 
