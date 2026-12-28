@@ -25,7 +25,7 @@ class SoundEngine {
 
   assetUrl(path) {
     // Resolve from this module so the game also works when hosted in a subdirectory.
-    return new URL(`../${path.replace(/^\\//, '')}`, import.meta.url).href;
+    return new URL(`../${path.replace(/^\/+/, '')}`, import.meta.url).href;
   }
 
   ensureCtx() {
