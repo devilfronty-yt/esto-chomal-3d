@@ -72,6 +72,11 @@ export class ChomalMultiplayerClient extends EventTarget {
           this.dispatchEvent(new CustomEvent("snapshot", { detail: snapshot }));
         }).catch(() => {});
       }
+      if (packet.type === "error" && packet.code === "RECONNECT_EXPIRED") {
+        this.reconnectDeadline = 0;
+        if (this.socket === socket && socket.readyState < WebSocket.CLOSING) socket.close(4002, "Reconnect window expired");
+        this.dispatchEvent(new CustomEvent("reconnectexpired"));
+      }
       if (packet.type === "authenticated") {
         this.reconnectAttempts = 0;
         this.reconnectDeadline = 0;
@@ -84,7 +89,13 @@ export class ChomalMultiplayerClient extends EventTarget {
       if (this.socket === socket) this.socket = null;
       const intentional = this.closedByUser;
       this.dispatchEvent(new CustomEvent("disconnected", { detail: { code: event.code, reason: event.reason, intentional } }));
-      if (!intentional && Date.now() < this.reconnectDeadline) this.scheduleReconnect();
+      if (!intentional) {
+        // A successful authentication clears the previous window. Start a fresh
+        // grace window for every subsequent unexpected disconnect.
+        if (!this.reconnectDeadline) this.reconnectDeadline = Date.now() + this.reconnectWindowMs;
+        if (Date.now() < this.reconnectDeadline) this.scheduleReconnect();
+        else this.dispatchEvent(new CustomEvent("reconnectexpired"));
+      }
     });
     socket.addEventListener("error", () => this.dispatchEvent(new CustomEvent("connectionerror")));
     return socket;
