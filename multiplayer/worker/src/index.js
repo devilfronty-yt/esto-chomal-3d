@@ -513,8 +513,8 @@ export class GameRoom extends DurableObject {
       const count = active ? Number(row.request_count) : 0;
       if (count >= limit) return false;
       this.ctx.storage.sql.exec(
-        "INSERT INTO player_rate_limits (rate_key, window_started, request_count) VALUES (?, ?, 1) ON CONFLICT(rate_key) DO UPDATE SET window_started = excluded.window_started, request_count = excluded.request_count",
-        rateKey, active ? Number(row.window_started) : now
+        "INSERT INTO player_rate_limits (rate_key, window_started, request_count) VALUES (?, ?, ?) ON CONFLICT(rate_key) DO UPDATE SET window_started = excluded.window_started, request_count = excluded.request_count",
+        rateKey, active ? Number(row.window_started) : now, count + 1
       );
       return true;
     });
