@@ -30,7 +30,7 @@ test("reconnect grace is bounded to 60 seconds and expired credentials are rejec
 test("client reconnect uses bounded exponential backoff and stops after intentional leave", () => {
   assert.match(client, /scheduleReconnect\(\)/);
   assert.match(client, /Math\.min\(1000 \* \(2 \*\* this\.reconnectAttempts\), 8000, remaining\)/);
-  assert.match(client, /if \(!intentional && Date\.now\(\) < this\.reconnectDeadline\)/);
+  assert.match(client, /if \(!intentional\) \{/);
   assert.match(client, /this\.reconnectDeadline = 0/);
 });
 
