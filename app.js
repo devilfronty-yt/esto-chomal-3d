@@ -430,11 +430,13 @@ function renderOnlineLobby(snapshot) {
   const me = players.find((player) => player.player_id === onlinePlayerId);
   const isHost = players[0]?.player_id === onlinePlayerId;
   el.btnOnlineReady.textContent = me?.ready ? "Cancel Ready" : "I'm Ready";
-  // Only the host controls the start button. It becomes available as soon as
-  // the second player joins; Ready is optional and does not block the match.
+  // The Worker requires every occupied seat to be ready before the host can start.
+  const allReady = players.length >= 2 && players.every((player) => player.ready);
   el.btnOnlineStart.classList.toggle('hidden', !isHost);
-  el.btnOnlineStart.disabled = players.length < 2 || snapshot.status !== 'LOBBY';
-  el.btnOnlineStart.textContent = players.length < 2 ? 'Waiting for player 2…' : 'Start Game';
+  el.btnOnlineStart.disabled = !allReady || snapshot.status !== 'LOBBY';
+  el.btnOnlineStart.textContent = players.length < 2
+    ? 'Waiting for player 2…'
+    : allReady ? 'Start Game' : 'Waiting for all players to be ready…';
   if (snapshot.status !== 'LOBBY' && snapshot.state?.game) {
     setOnlineStatus(`Game status: ${snapshot.status}`);
   } else {
@@ -962,7 +964,7 @@ async function runOpeningSequence() {
       clearInterval(timer);
       setTimeout(() => {
         el.loadingScreen.classList.add('hidden');
-        if (!onlineMode) el.setupModal.classList.remove('hidden');
+        if (!onlineMode || !game) el.setupModal.classList.remove('hidden');
         sound.startMusic();
       }, 220);
     }
