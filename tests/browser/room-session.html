@@ -62,9 +62,18 @@
         const snapshot = await snapshotResponse.json();
         if (!snapshot.players.some((player) => player.player_id === saved.playerId)) throw new Error("SEAT_NOT_FOUND");
         setStatus({ type: "restoring", roomCode: saved.roomCode, playerId: saved.playerId });
-        // Allow the previous page's WebSocket close event to establish its server-side grace window.
-        await new Promise((resolve) => setTimeout(resolve, 300));
-        connect(saved, snapshot);
+        // Wait until the previous page's socket has been observed as offline/reconnecting.
+        let latestSnapshot = snapshot;
+        for (let attempt = 0; attempt < 40; attempt += 1) {
+          const latestResponse = await fetch(`${saved.apiBase}/api/rooms/${saved.roomCode}`);
+          if (latestResponse.ok) latestSnapshot = await latestResponse.json();
+          const ownSeat = latestSnapshot.players.find((player) => player.player_id === saved.playerId);
+          if (ownSeat?.connectionStatus === "reconnecting") break;
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+        const ownSeat = latestSnapshot.players.find((player) => player.player_id === saved.playerId);
+        if (ownSeat?.connectionStatus !== "reconnecting") throw new Error("PREVIOUS_SOCKET_CLOSE_NOT_OBSERVED");
+        connect(saved, latestSnapshot);
       } catch (error) {
         clearOnlineRoomSession();
         setStatus({ type: "error", message: error.message });
