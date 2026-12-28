@@ -292,7 +292,15 @@ export class GameRoom extends DurableObject {
           ready INTEGER NOT NULL DEFAULT 0,
           user_id TEXT,
           avatar_key TEXT,
-          avatar_preset TEXT NOT NULL DEFAULT 'avatar-01'
+          avatar_preset TEXT NOT NULL DEFAULT 'avatar-01',
+          online INTEGER NOT NULL DEFAULT 0,
+          reconnect_deadline INTEGER
+        );
+        CREATE TABLE IF NOT EXISTS processed_actions (
+          action_id TEXT PRIMARY KEY,
+          player_id TEXT NOT NULL,
+          processed_at INTEGER NOT NULL,
+          resulting_revision INTEGER NOT NULL
         );
       `);
     });
@@ -373,11 +381,14 @@ export class GameRoom extends DurableObject {
     return { ok: true };
   }
 
-  applyGameAction(playerId, action) {
+  applyGameAction(playerId, action, { actionId, expectedRevision } = {}) {
     const room = this.loadRoom();
     if (!room) return { ok: false, code: "ROOM_NOT_FOUND" };
     const state = JSON.parse(room.state_json);
     if (!state.game || room.status !== "PLAYING") return { ok: false, code: "GAME_NOT_STARTED" };
+    if (typeof actionId !== "string" || !/^[A-Za-z0-9_-]{12,80}$/.test(actionId)) return { ok: false, code: "INVALID_ACTION_ID" };
+    if (this.ctx.storage.sql.exec("SELECT action_id FROM processed_actions WHERE action_id = ?", actionId).toArray().length) return { ok: false, code: "DUPLICATE_ACTION" };
+    if (!Number.isInteger(expectedRevision) || expectedRevision !== Number(state.revision || 0)) return { ok: false, code: "STALE_REVISION", revision: Number(state.revision || 0) };
     const game = ChomalGame.fromJSON(state.game, {
       random: () => {
         const bytes = new Uint32Array(1);
@@ -427,6 +438,18 @@ export class GameRoom extends DurableObject {
     return { ok: false, code: "UNKNOWN_GAME_ACTION" };
   }
 
+  recordProcessedAction(actionId, playerId) {
+    const room = this.loadRoom();
+    const revision = Number(JSON.parse(room.state_json).revision || 0);
+    this.ctx.storage.sql.exec(
+      "INSERT INTO processed_actions (action_id, player_id, processed_at, resulting_revision) VALUES (?, ?, ?, ?)",
+      actionId, playerId, Date.now(), revision
+    );
+    this.ctx.storage.sql.exec(
+      "DELETE FROM processed_actions WHERE action_id IN (SELECT action_id FROM processed_actions ORDER BY processed_at DESC LIMIT -1 OFFSET 500)"
+    );
+  }
+
   roomCode() {
     const row = this.ctx.storage.sql.exec("SELECT code FROM room WHERE id = 1").toArray()[0];
     return row?.code || null;
@@ -437,7 +460,8 @@ export class GameRoom extends DurableObject {
     if (!room) return null;
     // Expose only fields required by the public lobby. Account identifiers and
     // private storage keys must never be broadcast to other room participants.
-    const players = this.ctx.storage.sql.exec("SELECT player_id, display_name, joined_at, ready, avatar_preset FROM players ORDER BY joined_at").toArray();
+    const players = this.ctx.storage.sql.exec("SELECT player_id, display_name, joined_at, ready, avatar_preset, online, reconnect_deadline FROM players ORDER BY joined_at").toArray()
+      .map((player) => ({ ...player, connectionStatus: player.online ? "online" : player.reconnect_deadline && Number(player.reconnect_deadline) > Date.now() ? "reconnecting" : "offline" }));
     return { roomCode: room.code, playerLimit: room.player_limit, status: room.status, createdAt: room.created_at, players, state: JSON.parse(room.state_json) };
   }
 
@@ -453,6 +477,18 @@ export class GameRoom extends DurableObject {
     return new Response(null, { status: 101, webSocket: client });
   }
 
+  async scheduleReconnectExpiry() {
+    const row = this.ctx.storage.sql.exec("SELECT MIN(reconnect_deadline) AS deadline FROM players WHERE online = 0 AND reconnect_deadline IS NOT NULL").toArray()[0];
+    if (row?.deadline) await this.ctx.storage.setAlarm(Number(row.deadline));
+    else await this.ctx.storage.deleteAlarm();
+  }
+
+  async alarm() {
+    this.ctx.storage.sql.exec("UPDATE players SET reconnect_deadline = NULL WHERE online = 0 AND reconnect_deadline IS NOT NULL AND reconnect_deadline <= ?", Date.now());
+    this.broadcast({ type: "presence_update", snapshot: this.snapshotData() });
+    await this.scheduleReconnectExpiry();
+  }
+
   async webSocketMessage(ws, message) {
     if (typeof message !== "string" || message.length > 4096) return this.sendError(ws, "INVALID_MESSAGE");
     let packet;
@@ -462,11 +498,20 @@ export class GameRoom extends DurableObject {
     if (!attachment.authenticated) {
       if (packet.type !== "auth" || typeof packet.token !== "string") return this.sendError(ws, "AUTH_REQUIRED");
       const tokenHash = await sha256(packet.token);
-      const player = this.ctx.storage.sql.exec("SELECT player_id, display_name FROM players WHERE token_hash = ?", tokenHash).toArray()[0];
+      const player = this.ctx.storage.sql.exec("SELECT player_id, display_name, reconnect_deadline FROM players WHERE token_hash = ?", tokenHash).toArray()[0];
       if (!player) return this.sendError(ws, "AUTH_FAILED");
+      if (player.reconnect_deadline && Number(player.reconnect_deadline) < Date.now()) return this.sendError(ws, "RECONNECT_EXPIRED");
+      for (const existing of this.ctx.getWebSockets()) {
+        const attached = existing.deserializeAttachment();
+        if (attached?.authenticated && attached.playerId === player.player_id && existing !== ws) {
+          try { existing.close(4001, "Replaced by reconnect"); } catch {}
+        }
+      }
       ws.serializeAttachment({ authenticated: true, playerId: player.player_id });
-      ws.send(JSON.stringify({ type: "authenticated", playerId: player.player_id, snapshot: this.snapshotData() }));
-      this.broadcast({ type: "lobby_update", snapshot: this.snapshotData() });
+      this.ctx.storage.sql.exec("UPDATE players SET online = 1, reconnect_deadline = NULL WHERE player_id = ?", player.player_id);
+      ws.send(JSON.stringify({ type: "authenticated", playerId: player.player_id, snapshot: this.snapshotData(), reconnected: Boolean(player.reconnect_deadline) }));
+      this.broadcast({ type: "presence_update", snapshot: this.snapshotData() });
+      await this.scheduleReconnectExpiry();
       return;
     }
 
@@ -481,8 +526,9 @@ export class GameRoom extends DurableObject {
       return;
     }
     if (packet.type === "game_action") {
-      const result = this.applyGameAction(attachment.playerId, packet.action);
-      if (!result.ok) return this.sendError(ws, result.code);
+      const result = this.applyGameAction(attachment.playerId, packet.action, { actionId: packet.actionId, expectedRevision: packet.expectedRevision });
+      if (!result.ok) return this.sendError(ws, result.code, result.code, { revision: result.revision });
+      this.recordProcessedAction(packet.actionId, attachment.playerId);
       this.broadcast({ type: "game_state", event: result.event, snapshot: this.snapshotData() });
       return;
     }
@@ -496,7 +542,19 @@ export class GameRoom extends DurableObject {
     this.sendError(ws, "UNKNOWN_MESSAGE_TYPE");
   }
 
-  webSocketClose(ws) {
+  async webSocketClose(ws) {
+    const attachment = ws.deserializeAttachment() || {};
+    if (attachment.authenticated && attachment.playerId) {
+      const stillConnected = this.ctx.getWebSockets().some((socket) => {
+        const current = socket.deserializeAttachment();
+        return current?.authenticated && current.playerId === attachment.playerId;
+      });
+      if (!stillConnected) {
+        this.ctx.storage.sql.exec("UPDATE players SET online = 0, reconnect_deadline = ? WHERE player_id = ?", Date.now() + 60000, attachment.playerId);
+        this.broadcast({ type: "presence_update", snapshot: this.snapshotData() });
+        await this.scheduleReconnectExpiry();
+      }
+    }
     try { ws.close(); } catch {}
   }
 
@@ -504,8 +562,8 @@ export class GameRoom extends DurableObject {
     try { ws.close(1011, "WebSocket error"); } catch {}
   }
 
-  sendError(ws, code, message = code) {
-    try { ws.send(JSON.stringify({ type: "error", code, message })); } catch {}
+  sendError(ws, code, message = code, extra = {}) {
+    try { ws.send(JSON.stringify({ type: "error", code, message, ...extra })); } catch {}
   }
 
   broadcast(packet) {
