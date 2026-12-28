@@ -58,3 +58,139 @@ describe("multiplayer Worker + Durable Object runtime", () => {
     expect((await response.json()).error).toBe("INVALID_PLAYER_COUNT");
   });
 });
+
+
+function nextPacket(socket, type, predicate = () => true) {
+  return new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => {
+      socket.removeEventListener("message", onMessage);
+      reject(new Error(`Timed out waiting for WebSocket packet: ${type}`));
+    }, 5000);
+    function onMessage(event) {
+      let packet;
+      try { packet = JSON.parse(event.data); } catch { return; }
+      if (packet.type !== type || !predicate(packet)) return;
+      clearTimeout(timeout);
+      socket.removeEventListener("message", onMessage);
+      resolve(packet);
+    }
+    socket.addEventListener("message", onMessage);
+  });
+}
+
+async function connectRoomPlayer(roomCode, token) {
+  const response = await SELF.fetch(`https://game.test/api/rooms/${roomCode}/ws`, {
+    headers: { Upgrade: "websocket", Origin: "https://game.test" },
+  });
+  expect(response.status).toBe(101);
+  expect(response.webSocket).toBeTruthy();
+  const socket = response.webSocket;
+  socket.accept();
+  const authenticated = nextPacket(socket, "authenticated");
+  socket.send(JSON.stringify({ type: "auth", token }));
+  const packet = await authenticated;
+  return { socket, packet };
+}
+
+describe("two-player WebSocket match flow", () => {
+  it("authenticates two clients, enforces ready/turn rules, and synchronizes legal game actions", async () => {
+    const createdResponse = await SELF.fetch("https://game.test/api/rooms", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ playerCount: 2 }),
+    });
+    expect(createdResponse.status).toBe(201);
+    const { roomCode } = await createdResponse.json();
+
+    const join = async (displayName) => {
+      const response = await SELF.fetch(`https://game.test/api/rooms/${roomCode}/join`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ displayName }),
+      });
+      expect(response.status).toBe(201);
+      return response.json();
+    };
+    const playerOne = await join("E2E One");
+    const playerTwo = await join("E2E Two");
+
+    const one = await connectRoomPlayer(roomCode, playerOne.token);
+    const two = await connectRoomPlayer(roomCode, playerTwo.token);
+    expect(one.packet.playerId).toBe(playerOne.playerId);
+    expect(two.packet.playerId).toBe(playerTwo.playerId);
+
+    const readyError = nextPacket(one.socket, "error", (packet) => packet.code === "PLAYERS_NOT_READY");
+    one.socket.send(JSON.stringify({ type: "start_game" }));
+    await readyError;
+
+    const oneReady = nextPacket(one.socket, "lobby_update");
+    one.socket.send(JSON.stringify({ type: "ready", ready: true }));
+    await oneReady;
+    const twoReady = nextPacket(two.socket, "lobby_update");
+    two.socket.send(JSON.stringify({ type: "ready", ready: true }));
+    await twoReady;
+
+    const startedOne = nextPacket(one.socket, "game_started");
+    const startedTwo = nextPacket(two.socket, "game_started");
+    one.socket.send(JSON.stringify({ type: "start_game" }));
+    const startPacketOne = await startedOne;
+    const startPacketTwo = await startedTwo;
+    expect(startPacketOne.snapshot.state.phase).toBe("THROW");
+    expect(startPacketTwo.snapshot.state.revision).toBe(startPacketOne.snapshot.state.revision);
+
+    const state = startPacketOne.snapshot.state;
+    const currentSeat = state.game.players[state.game.turnIdx].id;
+    const activePlayerId = state.playerSeats[String(currentSeat)];
+    const activeSocket = activePlayerId === playerOne.playerId ? one.socket : two.socket;
+    const inactiveSocket = activeSocket === one.socket ? two.socket : one.socket;
+
+    const wrongTurn = nextPacket(inactiveSocket, "error", (packet) => packet.code === "NOT_YOUR_TURN");
+    inactiveSocket.send(JSON.stringify({
+      type: "game_action",
+      actionId: "wrongturnaction0001",
+      expectedRevision: state.revision,
+      action: { type: "roll" },
+    }));
+    await wrongTurn;
+
+    const rollAction = {
+      type: "game_action",
+      actionId: "validrollaction00001",
+      expectedRevision: state.revision,
+      action: { type: "roll" },
+    };
+    const rolledOne = nextPacket(one.socket, "game_state");
+    const rolledTwo = nextPacket(two.socket, "game_state");
+    activeSocket.send(JSON.stringify(rollAction));
+    const rollPacketOne = await rolledOne;
+    const rollPacketTwo = await rolledTwo;
+    expect(rollPacketOne.snapshot.state.revision).toBe(state.revision + 1);
+    expect(rollPacketTwo.snapshot.state.revision).toBe(rollPacketOne.snapshot.state.revision);
+    expect(rollPacketOne.snapshot.state.phase).toBe("MOVE");
+    expect(rollPacketOne.event.validTokenIds.length).toBeGreaterThan(0);
+
+    const duplicate = nextPacket(activeSocket, "error", (packet) => packet.code === "DUPLICATE_ACTION");
+    activeSocket.send(JSON.stringify(rollAction));
+    await duplicate;
+
+    const movedTokenId = rollPacketOne.event.validTokenIds[0];
+    const moveRevision = rollPacketOne.snapshot.state.revision;
+    const movedOne = nextPacket(one.socket, "game_state");
+    const movedTwo = nextPacket(two.socket, "game_state");
+    activeSocket.send(JSON.stringify({
+      type: "game_action",
+      actionId: "validmoveaction00001",
+      expectedRevision: moveRevision,
+      action: { type: "move", tokenId: movedTokenId, pair: false },
+    }));
+    const movePacketOne = await movedOne;
+    const movePacketTwo = await movedTwo;
+    expect(movePacketOne.snapshot.state.revision).toBe(moveRevision + 1);
+    expect(movePacketTwo.snapshot.state.revision).toBe(movePacketOne.snapshot.state.revision);
+    const movedPlayer = movePacketOne.snapshot.state.game.players.find((player) => player.id === currentSeat);
+    expect(movedPlayer.tokens[movedTokenId].step).toBeGreaterThan(0);
+
+    one.socket.close(1000, "test complete");
+    two.socket.close(1000, "test complete");
+  });
+});
