@@ -449,6 +449,84 @@ describe("multi-seat and match lifecycle integration", () => {
 });
 
 
+describe("host migration", () => {
+  it("transfers host authority to the oldest online player when the host disconnects", async () => {
+    const created = await SELF.fetch("https://game.test/api/rooms", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ playerCount: 3 }),
+    });
+    expect(created.status).toBe(201);
+    const { roomCode } = await created.json();
+    const players = [];
+    for (const displayName of ["Host One", "Player Two", "Player Three"]) {
+      const response = await SELF.fetch(`https://game.test/api/rooms/${roomCode}/join`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ displayName }),
+      });
+      expect(response.status).toBe(201);
+      players.push(await response.json());
+    }
+    const clients = await Promise.all(players.map((player) => connectRoomPlayer(roomCode, player.token)));
+    const initial = await SELF.fetch(`https://game.test/api/rooms/${roomCode}`).then((response) => response.json());
+    expect(initial.hostPlayerId).toBe(players[0].playerId);
+
+    for (const client of clients) {
+      const lobby = nextPacket(client.socket, "lobby_update");
+      client.socket.send(JSON.stringify({ type: "ready", ready: true }));
+      await lobby;
+    }
+
+    const migrated = nextPacket(clients[1].socket, "host_changed");
+    clients[0].socket.close(1001, "host device disconnected");
+    const migrationPacket = await migrated;
+    expect(migrationPacket.hostPlayerId).toBe(players[1].playerId);
+    expect(migrationPacket.snapshot.hostPlayerId).toBe(players[1].playerId);
+
+    const started = [clients[1], clients[2]].map((client) => nextPacket(client.socket, "game_started"));
+    clients[1].socket.send(JSON.stringify({ type: "start_game" }));
+    const startPackets = await Promise.all(started);
+    expect(startPackets.every((packet) => packet.snapshot.state.phase === "THROW")).toBe(true);
+    expect(startPackets[0].snapshot.state.revision).toBe(startPackets[1].snapshot.state.revision);
+
+    const nextMigration = nextPacket(clients[2].socket, "host_changed");
+    clients[1].socket.close(1001, "new host disconnected");
+    const nextHostPacket = await nextMigration;
+    expect(nextHostPacket.hostPlayerId).toBe(players[2].playerId);
+
+    clients[2].socket.close(1000, "test complete");
+  });
+});
+
+describe("WebSocket message rate limiting", () => {
+  it("closes an authenticated socket after the per-player message burst limit", async () => {
+    const created = await SELF.fetch("https://game.test/api/rooms", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ playerCount: 2 }),
+    });
+    expect(created.status).toBe(201);
+    const { roomCode } = await created.json();
+    const joined = await SELF.fetch(`https://game.test/api/rooms/${roomCode}/join`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ displayName: "Rate Limited" }),
+    });
+    expect(joined.status).toBe(201);
+    const player = await joined.json();
+    const client = await connectRoomPlayer(roomCode, player.token);
+
+    const limited = nextPacket(client.socket, "error", (packet) => packet.code === "RATE_LIMITED");
+    for (let index = 0; index < 65; index += 1) {
+      if (client.socket.readyState !== 1) break;
+      client.socket.send(JSON.stringify({ type: "ping" }));
+    }
+    await limited;
+    client.socket.close(1000, "test complete");
+  });
+});
+
 describe("concurrent room admission", () => {
   it("never admits more players than the room limit during a burst of simultaneous joins", async () => {
     const created = await SELF.fetch("https://game.test/api/rooms", {
