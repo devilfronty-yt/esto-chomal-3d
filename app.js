@@ -526,6 +526,10 @@ function attachOnlineClient(client) {
   });
   client.addEventListener('lobby_update', (event) => renderOnlineLobby(event.detail.snapshot));
   client.addEventListener('presence_update', (event) => renderOnlineLobby(event.detail.snapshot));
+  client.addEventListener('host_changed', (event) => {
+    renderOnlineLobby(event.detail.snapshot);
+    setOnlineStatus(event.detail.hostPlayerId === onlinePlayerId ? 'You are now the room host.' : 'Room host changed.');
+  });
   client.addEventListener('snapshot', (event) => syncOnlineGame({ snapshot: event.detail }));
   client.addEventListener('game_started', (event) => syncOnlineGame(event.detail));
   client.addEventListener('game_state', (event) => syncOnlineGame(event.detail));
