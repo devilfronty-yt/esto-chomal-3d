@@ -328,18 +328,24 @@ export class GameRoom extends DurableObject {
   }
 
   async join({ displayName, account = null }) {
-    const room = this.ctx.storage.sql.exec("SELECT player_limit, status FROM room WHERE id = 1").toArray()[0];
-    if (!room) return json({ error: "ROOM_NOT_FOUND" }, 404);
-    if (room.status !== "LOBBY") return json({ error: "ROOM_ALREADY_STARTED" }, 409);
-    const count = this.ctx.storage.sql.exec("SELECT COUNT(*) AS count FROM players").one().count;
-    if (count >= room.player_limit) return json({ error: "ROOM_FULL" }, 409);
+    // Hash outside the transaction, then re-check capacity and insert in one
+    // synchronous transaction so concurrent joins cannot overfill a room.
     const playerId = randomHex(8);
     const token = randomHex(24);
     const tokenHash = await sha256(token);
-    this.ctx.storage.sql.exec(
-      "INSERT INTO players (player_id, display_name, token_hash, joined_at, ready, user_id, avatar_key, avatar_preset) VALUES (?, ?, ?, ?, 0, ?, ?, ?)",
-      playerId, displayName, tokenHash, Date.now(), account?.userId || null, account?.avatarKey || null, account?.avatarPreset || "avatar-01"
-    );
+    const joined = this.ctx.storage.transactionSync(() => {
+      const room = this.ctx.storage.sql.exec("SELECT player_limit, status FROM room WHERE id = 1").toArray()[0];
+      if (!room) return { ok: false, code: "ROOM_NOT_FOUND", status: 404 };
+      if (room.status !== "LOBBY") return { ok: false, code: "ROOM_ALREADY_STARTED", status: 409 };
+      const count = this.ctx.storage.sql.exec("SELECT COUNT(*) AS count FROM players").one().count;
+      if (count >= room.player_limit) return { ok: false, code: "ROOM_FULL", status: 409 };
+      this.ctx.storage.sql.exec(
+        "INSERT INTO players (player_id, display_name, token_hash, joined_at, ready, user_id, avatar_key, avatar_preset) VALUES (?, ?, ?, ?, 0, ?, ?, ?)",
+        playerId, displayName, tokenHash, Date.now(), account?.userId || null, account?.avatarKey || null, account?.avatarPreset || "avatar-01"
+      );
+      return { ok: true };
+    });
+    if (!joined.ok) return json({ error: joined.code }, joined.status);
     this.broadcast({ type: "lobby_update", snapshot: this.snapshotData() });
     return json({ roomCode: this.roomCode(), playerId, displayName, token, note: "Store this token securely; it is required to reconnect." }, 201);
   }
