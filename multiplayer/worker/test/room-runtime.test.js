@@ -447,3 +447,33 @@ describe("multi-seat and match lifecycle integration", () => {
     for (const client of clients) client.socket.close(1000, "test complete");
   });
 });
+
+
+describe("concurrent room admission", () => {
+  it("never admits more players than the room limit during a burst of simultaneous joins", async () => {
+    const created = await SELF.fetch("https://game.test/api/rooms", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ playerCount: 4 }),
+    });
+    expect(created.status).toBe(201);
+    const { roomCode } = await created.json();
+
+    const attempts = await Promise.all(Array.from({ length: 16 }, (_, index) =>
+      SELF.fetch(`https://game.test/api/rooms/${roomCode}/join`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ displayName: `Burst ${index + 1}` }),
+      })
+    ));
+    const admitted = attempts.filter((response) => response.status === 201);
+    const rejected = attempts.filter((response) => response.status === 409);
+    expect(admitted).toHaveLength(4);
+    expect(rejected).toHaveLength(12);
+    const rejectedBodies = await Promise.all(rejected.map((response) => response.json()));
+    expect(rejectedBodies.every((body) => body.error === "ROOM_FULL")).toBe(true);
+
+    const snapshot = await SELF.fetch(`https://game.test/api/rooms/${roomCode}`);
+    expect((await snapshot.json()).players).toHaveLength(4);
+  });
+});
