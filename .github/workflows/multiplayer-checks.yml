@@ -30,6 +30,9 @@ jobs:
       - name: Run bounded local-only multiplayer WebSocket load smoke test
         working-directory: multiplayer/worker
         run: npm run test:load -- --rooms=10 --players=4
+      - name: Run one-hundred-client local concurrency test
+        working-directory: multiplayer/worker
+        run: npm run test:load -- --rooms=25 --players=4
 
       - name: Install Playwright browser test dependencies
         working-directory: tests/browser
