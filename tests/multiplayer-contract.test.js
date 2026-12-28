@@ -1,0 +1,46 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+
+const worker = await readFile(new URL("../multiplayer/worker/src/index.js", import.meta.url), "utf8");
+const client = await readFile(new URL("../multiplayer/client.js", import.meta.url), "utf8");
+
+test("Worker requires a unique action ID and current room revision", () => {
+  assert.match(worker, /INVALID_ACTION_ID/);
+  assert.match(worker, /DUPLICATE_ACTION/);
+  assert.match(worker, /STALE_REVISION/);
+  assert.match(worker, /expectedRevision !== Number\(state\.revision \|\| 0\)/);
+});
+
+test("accepted game actions are recorded in the Durable Object deduplication table", () => {
+  assert.match(worker, /CREATE TABLE IF NOT EXISTS processed_actions/);
+  assert.match(worker, /INSERT INTO processed_actions/);
+  assert.match(worker, /recordProcessedAction\(packet\.actionId, attachment\.playerId\)/);
+  assert.match(worker, /OFFSET 500/);
+});
+
+test("reconnect grace is bounded to 60 seconds and expired credentials are rejected", () => {
+  assert.match(worker, /Date\.now\(\) \+ 60000/);
+  assert.match(worker, /reconnect_expired/);
+  assert.match(worker, /RECONNECT_EXPIRED/);
+  assert.match(worker, /async alarm\(\)/);
+  assert.match(worker, /setAlarm\(Number\(row\.deadline\)\)/);
+});
+
+test("client reconnect uses bounded exponential backoff and stops after intentional leave", () => {
+  assert.match(client, /scheduleReconnect\(\)/);
+  assert.match(client, /Math\.min\(1000 \* \(2 \*\* this\.reconnectAttempts\), 8000, remaining\)/);
+  assert.match(client, /if \(!intentional && Date\.now\(\) < this\.reconnectDeadline\)/);
+  assert.match(client, /this\.reconnectDeadline = 0/);
+});
+
+test("client game actions carry a unique ID and the latest known revision", () => {
+  assert.match(client, /crypto\.randomUUID\(\)/);
+  assert.match(client, /expectedRevision: revision/);
+  assert.match(client, /ROOM_REVISION_UNAVAILABLE/);
+});
+
+test("client refreshes authoritative snapshot after a stale revision response", () => {
+  assert.match(client, /packet\.code === "STALE_REVISION"/);
+  assert.match(client, /this\.getSnapshot\(\)/);
+});
