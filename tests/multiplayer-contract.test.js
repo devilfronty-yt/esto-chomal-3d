@@ -59,9 +59,9 @@ test("client starts a fresh reconnect window after an authenticated socket later
 test("online frontend targets the production Worker", async () => {
   const app = await readFile(new URL("../app.js", import.meta.url), "utf8");
   const html = await readFile(new URL("../index.html", import.meta.url), "utf8");
-  assert.match(app, /MULTIPLAYER_API = "https:\/\/esto-chomal-multiplayer\.workers\.dev"/);
+  assert.match(app, /MULTIPLAYER_API = "https:\/\/esto-chomal-multiplayer\.nb858516\.workers\.dev"/);
   assert.match(app, /apiBase !== MULTIPLAYER_API/);
-  assert.match(html, /value="https:\/\/esto-chomal-multiplayer\.workers\.dev"/);
+  assert.match(html, /value="https:\/\/esto-chomal-multiplayer\.nb858516\.workers\.dev"/);
 });
 test("online moves and cowrie throws are sent to the authoritative server", async () => {
   const app = await readFile(new URL("../app.js", import.meta.url), "utf8");
