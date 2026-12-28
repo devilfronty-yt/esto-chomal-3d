@@ -124,8 +124,8 @@ test("developer bomb control is debug-only", async () => {
 
 test("online toggle has one authoritative click listener", async () => {
  const app = await readFile(new URL("../app.js", import.meta.url), "utf8");
- const matches = app.match(/el\\.onlineToggle\\?\\.addEventListener\\('click'/g) || [];
- assert.equal(matches.length, 1);
+ const matches = app.split("el.onlineToggle?.addEventListener('click'").length - 1;
+ assert.equal(matches, 1);
 });
 
 test("online sync fast-forwards authoritative snapshots while suppressing overlapping animations", async () => {
