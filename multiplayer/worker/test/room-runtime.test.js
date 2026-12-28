@@ -263,7 +263,8 @@ describe("Durable Object reconnect expiry alarm", () => {
         expiredDeadline,
         player.playerId
       );
-      await state.storage.setAlarm(expiredDeadline);
+      // Keep the alarm scheduled in the future so the test helper can trigger it deterministically.
+      await state.storage.setAlarm(Date.now() + 60000);
     });
     expect(await runDurableObjectAlarm(roomStub)).toBe(true);
 
