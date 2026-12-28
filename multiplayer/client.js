@@ -66,6 +66,12 @@ export class ChomalMultiplayerClient extends EventTarget {
         return;
       }
       if (packet.snapshot) this.snapshot = packet.snapshot;
+      if (packet.type === "error" && packet.code === "STALE_REVISION") {
+        this.getSnapshot().then((snapshot) => {
+          this.snapshot = snapshot;
+          this.dispatchEvent(new CustomEvent("snapshot", { detail: snapshot }));
+        }).catch(() => {});
+      }
       if (packet.type === "authenticated") {
         this.reconnectAttempts = 0;
         this.reconnectDeadline = 0;
