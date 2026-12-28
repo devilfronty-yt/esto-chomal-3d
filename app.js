@@ -884,8 +884,7 @@ accountEl.save?.addEventListener("click", saveAccountProfile);
 accountEl.upload?.addEventListener("change", uploadAccountAvatar);
 accountEl.logout?.addEventListener("click", logoutAccount);
 if (accountEl.presets) renderAvatarPresets();
-el.onlineApiBase?.addEventListener("change", restoreAccountSession);
-restoreAccountSession();
+// Account sign-in is temporarily disabled in the UI. Keep its implementation for a future release.
 
 // Setup UI Listeners
 document.querySelectorAll('#mode-group .arcade-btn').forEach((btn) => {
