@@ -513,14 +513,15 @@ async function syncOnlineGame(packet) {
   onlineLatestRevision = incomingRevision;
   const event = packet.event;
   if (skipAnimation) scene3d.hideCowries();
-  if (!skipAnimation && (event?.type === 'rolled' && event.roll?.faces || event?.type === 'moved' && event.result)) onlineAnimationInFlight = true;
   if (!skipAnimation && event?.type === 'rolled' && event.roll?.faces) {
+    onlineAnimationInFlight = true;
     try { await scene3d.animateCowrieThrow(event.roll.faces); } finally { onlineAnimationInFlight = false; }
   }
   if (!skipAnimation && event?.type === 'moved' && event.result) {
     const move = event.result;
     const movingPlayer = game?.players.find((p) => p.id === game.currentPlayer.id);
     if (movingPlayer && Array.isArray(move.movedIds)) {
+      onlineAnimationInFlight = true;
       try { await Promise.all(move.movedIds.map((id) => scene3d.animateTokenHop(movingPlayer.id, id, move.fromStep, move.toStep))); } finally { onlineAnimationInFlight = false; }
     }
     scene3d.hideCowries();
