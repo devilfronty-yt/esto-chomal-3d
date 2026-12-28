@@ -574,6 +574,7 @@ function attachOnlineClient(client) {
   client.addEventListener('authenticated', (event) => {
     const packet = event.detail;
     onlinePlayerId = packet.playerId;
+    onlineLatestRevision = -1;
     if (packet.snapshot?.state?.game) syncOnlineGame({ snapshot: packet.snapshot });
     else renderOnlineLobby(packet.snapshot);
     setOnlineStatus(packet.snapshot?.state?.game ? 'Reconnected. Restored the authoritative match state.' : 'Connected to room. Mark yourself ready when everyone has joined.');
@@ -667,6 +668,13 @@ async function restoreOnlineRoomSession() {
       : "Could not reach the multiplayer server. Your saved room session is retained; retry after reconnecting.");
   }
 }
+
+el.onlineToggle?.addEventListener('click', () => {
+  const opening = el.onlinePanel.classList.contains('hidden');
+  el.onlinePanel.classList.toggle('hidden');
+  el.btnStart?.classList.toggle('hidden', opening);
+  document.getElementById('account-panel')?.classList.add('hidden');
+});
 
 function leaveOnlineRoom() {
   clearOnlineRoomSession();
