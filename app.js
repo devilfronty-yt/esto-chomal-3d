@@ -23,7 +23,7 @@ let onlineAutoRollTimer = null;
 let onlineSyncGeneration = 0;
 let onlineLatestRevision = -1;
 let onlineAnimationInFlight = false;
-const STAGING_MULTIPLAYER_API = "https://esto-chomal-multiplayer.nb858516.workers.dev";
+const MULTIPLAYER_API = "https://esto-chomal-multiplayer.nb858516.workers.dev";
 
 const el = {
   hudBottom: document.getElementById('hud-bottom'),
@@ -609,7 +609,7 @@ function attachOnlineClient(client) {
 
 async function enterOnlineRoom(roomCode, create = false) {
   const apiBase = el.onlineApiBase.value.trim().replace(/\/$/, '');
-  if (apiBase !== STAGING_MULTIPLAYER_API) throw new Error('This multiplayer-dev build is isolated to the Staging Worker. Set the Worker URL to ' + STAGING_MULTIPLAYER_API);
+  if (apiBase !== MULTIPLAYER_API) throw new Error('This multiplayer-dev build is isolated to the Staging Worker. Set the Worker URL to ' + MULTIPLAYER_API);
   const displayName = el.onlinePlayerName.value.trim().slice(0, 20) || 'Guest';
   if (!apiBase) throw new Error('Enter the deployed Multiplayer Worker URL first.');
   if (!/^https:\/\//i.test(apiBase)) throw new Error('Worker URL must start with https://');
@@ -636,8 +636,8 @@ async function enterOnlineRoom(roomCode, create = false) {
 async function restoreOnlineRoomSession() {
   const saved = loadOnlineRoomSession();
   if (!saved) return;
-  if (String(saved.apiBase || '').replace(/\/$/, '') !== STAGING_MULTIPLAYER_API) {
-    el.onlineApiBase.value = STAGING_MULTIPLAYER_API;
+  if (String(saved.apiBase || '').replace(/\/$/, '') !== MULTIPLAYER_API) {
+    el.onlineApiBase.value = MULTIPLAYER_API;
     setOnlineStatus('A saved room belongs to a different Worker. It was not restored; join or create a room on the isolated Staging Worker.');
     return;
   }
