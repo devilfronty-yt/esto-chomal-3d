@@ -609,7 +609,7 @@ function attachOnlineClient(client) {
 
 async function enterOnlineRoom(roomCode, create = false) {
   const apiBase = el.onlineApiBase.value.trim().replace(/\/$/, '');
-  if (apiBase !== MULTIPLAYER_API) throw new Error('This multiplayer-dev build is isolated to the Staging Worker. Set the Worker URL to ' + MULTIPLAYER_API);
+  if (apiBase !== MULTIPLAYER_API) throw new Error('This build is configured for the production Multiplayer Worker. Set the Worker URL to ' + MULTIPLAYER_API);
   const displayName = el.onlinePlayerName.value.trim().slice(0, 20) || 'Guest';
   if (!apiBase) throw new Error('Enter the deployed Multiplayer Worker URL first.');
   if (!/^https:\/\//i.test(apiBase)) throw new Error('Worker URL must start with https://');
