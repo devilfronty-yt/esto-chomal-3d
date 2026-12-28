@@ -62,6 +62,8 @@ html, body {
   display: block;
   z-index: 0;
   touch-action: none;
+  background: linear-gradient(180deg, rgba(16, 5, 1, 0.42) 0%, rgba(16, 5, 1, 0.58) 100%),
+    url('assets/lobby_bg.jpg') center/cover no-repeat;
 }
 
 .hidden {
