@@ -235,16 +235,21 @@ describe("Durable Object reconnect expiry alarm", () => {
     expect(createdResponse.status).toBe(201);
     const { roomCode } = await createdResponse.json();
 
-    const joinResponse = await SELF.fetch(`https://game.test/api/rooms/${roomCode}/join`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ displayName: "Expiry Player" }),
-    });
-    expect(joinResponse.status).toBe(201);
-    const player = await joinResponse.json();
+    const join = async (displayName) => {
+      const response = await SELF.fetch(`https://game.test/api/rooms/${roomCode}/join`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ displayName }),
+      });
+      expect(response.status).toBe(201);
+      return response.json();
+    };
+    const player = await join("Expiry Player");
+    const peerPlayer = await join("Expiry Peer");
     const connected = await connectRoomPlayer(roomCode, player.token);
+    const peer = await connectRoomPlayer(roomCode, peerPlayer.token);
 
-    const reconnectingPresence = nextPacket(connected.socket, "presence_update", (packet) =>
+    const reconnectingPresence = nextPacket(peer.socket, "presence_update", (packet) =>
       packet.snapshot.players.some((entry) => entry.player_id === player.playerId && entry.connectionStatus === "reconnecting")
     );
     connected.socket.close(1001, "simulate disconnect before expiry");
@@ -278,5 +283,6 @@ describe("Durable Object reconnect expiry alarm", () => {
     socket.send(JSON.stringify({ type: "auth", token: player.token }));
     await expiredAuth;
     socket.close(1000, "test complete");
+    peer.socket.close(1000, "test complete");
   });
 });
