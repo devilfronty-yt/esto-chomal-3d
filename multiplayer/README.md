@@ -12,7 +12,10 @@ This directory is an isolated Cloudflare Worker + Durable Object backend. It is 
 - Game actions require unique action IDs and the current room revision; duplicate and stale actions are rejected.
 - Durable Object SQLite persistence for room and lobby state.
 - Hibernatable WebSocket connections.
-- Authenticated lobby snapshots and ready-state updates; the host can start only after every joined player is ready.
+- Authenticated lobby snapshots and ready-state updates; the persisted room host can start only after every joined player is ready.
+- Host ownership is stored in Durable Object SQLite. If the current host disconnects, authority transfers to the oldest remaining online player; the UI updates from the authoritative `hostPlayerId` snapshot.
+- Authenticated WebSocket messages are capped at 60 per player per 10 seconds; game actions have an additional limit of 8 per player per 5 seconds. Excess traffic receives a rate-limit error and the socket is closed.
+- A room caps concurrent WebSocket connections at 16 to limit unauthenticated socket exhaustion.
 - Server-authoritative start, cowrie roll and legal token-move validation using the existing `ChomalGame` rules module.
 - Browser lobby controls for creating/joining rooms, readiness, host start and live player roster.
 - Browser client synchronization for authoritative roll and move snapshots.
@@ -36,13 +39,13 @@ Bind a SQLite-backed Durable Object namespace named `GAME_ROOMS` to the exported
 
 ## Security / production gates
 
-- Add per-IP and per-room rate limits before public launch.
-- Add abuse controls and room expiry/cleanup alarms.
-- Add reconnect-token rotation/revocation and guest identity policy; the current 60-second grace does not yet implement host migration or automatic seat reassignment.
-- Enforce room host ownership and lobby start rules.
+- Current room-scoped WebSocket rate limits and connection caps are baseline abuse controls, not global per-IP edge protection. Configure Cloudflare WAF/Rate Limiting for room creation, join and handshake endpoints before public launch.
+- Add room expiry/cleanup alarms and reconnect-token rotation/revocation plus a guest identity policy.
+- Host migration is implemented for an unexpected host disconnect; it does not migrate a finished/abandoned match to a new room or reassign the disconnected seat.
+- Add load/abuse tests for distributed IPs, unauthenticated connection floods and sustained long-running sessions.
 - Add robust integration tests for the Durable Object, including simultaneous joins, capacity races, invalid tokens, reconnect, WebSocket hibernation and malicious packets.
 - Verify rule parity for every special-case sequence before public matchmaking.
-- Add integration tests for simultaneous joins, room capacity, invalid tokens, reconnect, WebSocket hibernation and malicious packets.
+- Runtime tests cover simultaneous joins, room capacity, invalid-token paths, reconnect expiry, host migration, message-rate enforcement and match lifecycle; WebSocket hibernation and distributed edge abuse still require separate validation.
 - Configure Workers Logs and Traces.
 - Run load tests at 2, 4, 20, 100, then larger cohorts. A 10,000-concurrent-player target is a platform-wide load-test objective, not a guarantee of this scaffold or the Free plan.
 
