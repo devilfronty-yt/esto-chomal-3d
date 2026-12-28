@@ -572,12 +572,19 @@ async function enterOnlineRoom(roomCode, create = false) {
 async function restoreOnlineRoomSession() {
   const saved = loadOnlineRoomSession();
   if (!saved) return;
+  let invalidSession = false;
   try {
     const snapshotResponse = await fetch(`${saved.apiBase}/api/rooms/${encodeURIComponent(saved.roomCode)}`);
-    if (!snapshotResponse.ok) throw new Error("ROOM_NOT_AVAILABLE");
+    if (!snapshotResponse.ok) {
+      invalidSession = snapshotResponse.status === 404;
+      throw new Error("ROOM_NOT_AVAILABLE");
+    }
     const snapshot = await snapshotResponse.json();
     const playerExists = snapshot.players?.some((player) => player.player_id === saved.playerId);
-    if (!playerExists) throw new Error("ROOM_SEAT_NOT_FOUND");
+    if (!playerExists) {
+      invalidSession = true;
+      throw new Error("ROOM_SEAT_NOT_FOUND");
+    }
     el.onlineApiBase.value = saved.apiBase;
     el.onlineRoomCode.value = saved.roomCode;
     el.onlineRoomCodeDisplay.textContent = saved.roomCode;
@@ -590,8 +597,10 @@ async function restoreOnlineRoomSession() {
     attachOnlineClient(client);
     setOnlineStatus("Restoring your room session and reconnecting...");
   } catch {
-    clearOnlineRoomSession();
-    setOnlineStatus("Previous room session is no longer available. Join again with a room code.");
+    if (invalidSession) clearOnlineRoomSession();
+    setOnlineStatus(invalidSession
+      ? "Previous room session is no longer available. Join again with a room code."
+      : "Could not reach the multiplayer server. Your saved room session is retained; retry after reconnecting.");
   }
 }
 
