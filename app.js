@@ -520,17 +520,21 @@ function attachOnlineClient(client) {
     setOnlineStatus('Connected to room. Mark yourself ready when everyone has joined.');
   });
   client.addEventListener('lobby_update', (event) => renderOnlineLobby(event.detail.snapshot));
+  client.addEventListener('presence_update', (event) => renderOnlineLobby(event.detail.snapshot));
+  client.addEventListener('snapshot', (event) => syncOnlineGame({ snapshot: event.detail }));
   client.addEventListener('game_started', (event) => syncOnlineGame(event.detail));
   client.addEventListener('game_state', (event) => syncOnlineGame(event.detail));
   client.addEventListener('error', (event) => {
     onlineAutoRollKey = null;
     setOnlineStatus(event.detail.message || event.detail.code || 'Server error');
   });
-  client.addEventListener('connectionerror', () => setOnlineStatus('Connection error. Check the Worker URL and try again.'));
+  client.addEventListener('connectionerror', () => setOnlineStatus('Connection interrupted. Reconnecting...'));
+  client.addEventListener('reconnecting', (event) => setOnlineStatus('Connection lost. Reconnecting (attempt ' + event.detail.attempt + ')...'));
+  client.addEventListener('reconnectexpired', () => setOnlineStatus('Reconnect window expired. Your seat remains reserved in this match; contact the host.'));
   client.addEventListener('disconnected', (event) => {
     clearTimeout(onlineAutoRollTimer);
     onlineAutoRollKey = null;
-    if (!event.detail.intentional) setOnlineStatus('Disconnected. Reconnect is not yet automatic; rejoin using your room code.');
+    if (!event.detail.intentional) setOnlineStatus('Disconnected. Automatic reconnect is being attempted...');
   });
   client.connect();
 }
