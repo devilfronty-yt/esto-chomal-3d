@@ -198,13 +198,12 @@ describe("two-player WebSocket match flow", () => {
     activeSocket.close(1001, "simulate network interruption");
     await offlinePresence;
 
-    const reconnected = await connectRoomPlayer(roomCode, activeToken);
-    expect(reconnected.packet.playerId).toBe(activePlayerId);
-    expect(reconnected.packet.reconnected).toBe(true);
     const onlinePresence = nextPacket(peerSocket, "presence_update", (packet) =>
       packet.snapshot.players.some((player) => player.player_id === activePlayerId && player.connectionStatus === "online")
     );
-    // Authentication's presence broadcast is sent immediately after its auth acknowledgement.
+    const reconnected = await connectRoomPlayer(roomCode, activeToken);
+    expect(reconnected.packet.playerId).toBe(activePlayerId);
+    expect(reconnected.packet.reconnected).toBe(true);
     await onlinePresence;
 
     reconnected.socket.close(1000, "test complete");
