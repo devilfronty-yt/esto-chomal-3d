@@ -150,7 +150,8 @@
             </label>
           </div>
 
-          <section class="account-entry" aria-label="Player account">
+          <!-- Account / Login UI temporarily hidden; implementation retained for future activation. -->
+          <section class="account-entry" aria-label="Player account" hidden>
             <button id="btn-account-toggle" class="online-toggle-btn account-toggle" type="button">👤 Player Login / Profile</button>
             <div id="account-panel" class="account-panel hidden">
                             <label class="setup-label" for="online-api-base">Multiplayer / Account Server URL</label>
@@ -281,6 +282,5 @@
   <script src="lib/FBXLoader.js"></script>
   <script src="lib/GLTFLoader.js"></script>
   <script type="module" src="app.js"></script>
-  <script src="https://accounts.google.com/gsi/client" async defer></script>
 </body>
 </html>
