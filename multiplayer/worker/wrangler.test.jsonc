@@ -20,6 +20,6 @@
     }
   ],
   "vars": {
-    "ALLOWED_ORIGINS": "https://game.test"
+    "ALLOWED_ORIGINS": "https://game.test,http://127.0.0.1:4173"
   }
 }
