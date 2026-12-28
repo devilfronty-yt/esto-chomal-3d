@@ -527,9 +527,13 @@ export class GameRoom extends DurableObject {
       return;
     }
     if (packet.type === "game_action") {
-      const result = this.applyGameAction(attachment.playerId, packet.action, { actionId: packet.actionId, expectedRevision: packet.expectedRevision });
+      // State mutation, deduplication record, and retention pruning must commit together.
+      const result = this.ctx.storage.transactionSync(() => {
+        const applied = this.applyGameAction(attachment.playerId, packet.action, { actionId: packet.actionId, expectedRevision: packet.expectedRevision });
+        if (applied.ok) this.recordProcessedAction(packet.actionId, attachment.playerId);
+        return applied;
+      });
       if (!result.ok) return this.sendError(ws, result.code, result.code, { revision: result.revision });
-      this.recordProcessedAction(packet.actionId, attachment.playerId);
       this.broadcast({ type: "game_state", event: result.event, snapshot: this.snapshotData() });
       return;
     }
