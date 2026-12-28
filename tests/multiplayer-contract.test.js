@@ -44,3 +44,13 @@ test("client refreshes authoritative snapshot after a stale revision response", 
   assert.match(client, /packet\.code === "STALE_REVISION"/);
   assert.match(client, /this\.getSnapshot\(\)/);
 });
+
+test("game state mutation and action deduplication are committed in one SQLite transaction", () => {
+  assert.match(worker, /storage\.transactionSync\(\(\) => \{/);
+  assert.match(worker, /if \(applied\.ok\) this\.recordProcessedAction/);
+});
+
+test("client starts a fresh reconnect window after an authenticated socket later drops", () => {
+  assert.match(client, /if \(!this\.reconnectDeadline\) this\.reconnectDeadline = Date\.now\(\) \+ this\.reconnectWindowMs/);
+  assert.match(client, /packet\.code === "RECONNECT_EXPIRED"/);
+});
