@@ -7,6 +7,11 @@ export class ChomalMultiplayerClient extends EventTarget {
     this.token = token;
     this.socket = null;
     this.closedByUser = false;
+    this.snapshot = null;
+    this.reconnectAttempts = 0;
+    this.reconnectTimer = null;
+    this.reconnectDeadline = 0;
+    this.reconnectWindowMs = 60000;
   }
 
   static async createRoom(apiBase, { playerCount = 4 } = {}) {
@@ -41,6 +46,8 @@ export class ChomalMultiplayerClient extends EventTarget {
   connect() {
     if (this.socket && this.socket.readyState <= WebSocket.OPEN) return;
     this.closedByUser = false;
+    if (!this.reconnectDeadline) this.reconnectDeadline = Date.now() + this.reconnectWindowMs;
+    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
     const base = new URL(this.apiBase);
     base.protocol = base.protocol === "https:" ? "wss:" : "ws:";
     base.pathname = `${base.pathname.replace(/\/$/, "")}/api/rooms/${encodeURIComponent(this.roomCode)}/ws`;
@@ -58,10 +65,20 @@ export class ChomalMultiplayerClient extends EventTarget {
         this.dispatchEvent(new CustomEvent("protocolerror", { detail: "INVALID_SERVER_JSON" }));
         return;
       }
+      if (packet.snapshot) this.snapshot = packet.snapshot;
+      if (packet.type === "authenticated") {
+        this.reconnectAttempts = 0;
+        this.reconnectDeadline = 0;
+        if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+        this.reconnectTimer = null;
+      }
       this.dispatchEvent(new CustomEvent(packet.type || "message", { detail: packet }));
     });
     socket.addEventListener("close", (event) => {
-      this.dispatchEvent(new CustomEvent("disconnected", { detail: { code: event.code, reason: event.reason, intentional: this.closedByUser } }));
+      if (this.socket === socket) this.socket = null;
+      const intentional = this.closedByUser;
+      this.dispatchEvent(new CustomEvent("disconnected", { detail: { code: event.code, reason: event.reason, intentional } }));
+      if (!intentional && Date.now() < this.reconnectDeadline) this.scheduleReconnect();
     });
     socket.addEventListener("error", () => this.dispatchEvent(new CustomEvent("connectionerror")));
     return socket;
@@ -72,14 +89,40 @@ export class ChomalMultiplayerClient extends EventTarget {
     this.socket.send(JSON.stringify(packet));
   }
 
+  scheduleReconnect() {
+    if (this.reconnectTimer || this.closedByUser) return;
+    const remaining = this.reconnectDeadline - Date.now();
+    if (remaining <= 0) {
+      this.dispatchEvent(new CustomEvent("reconnectexpired"));
+      return;
+    }
+    const delay = Math.min(1000 * (2 ** this.reconnectAttempts), 8000, remaining);
+    this.reconnectAttempts += 1;
+    this.dispatchEvent(new CustomEvent("reconnecting", { detail: { attempt: this.reconnectAttempts, delay, remaining } }));
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      if (!this.closedByUser && Date.now() < this.reconnectDeadline) this.connect();
+      else this.dispatchEvent(new CustomEvent("reconnectexpired"));
+    }, delay);
+  }
+
   setReady(ready) { this.send({ type: "ready", ready: Boolean(ready) }); }
   startGame() { this.send({ type: "start_game" }); }
-  roll() { this.send({ type: "game_action", action: { type: "roll" } }); }
-  move(tokenId, pair = false) { this.send({ type: "game_action", action: { type: "move", tokenId, pair } }); }
+  sendGameAction(action) {
+    const revision = Number(this.snapshot?.state?.revision);
+    if (!Number.isInteger(revision)) throw new Error("ROOM_REVISION_UNAVAILABLE");
+    const actionId = crypto.randomUUID().replace(/-/g, "");
+    this.send({ type: "game_action", actionId, expectedRevision: revision, action });
+  }
+  roll() { this.sendGameAction({ type: "roll" }); }
+  move(tokenId, pair = false) { this.sendGameAction({ type: "move", tokenId, pair }); }
   ping() { this.send({ type: "ping" }); }
 
   disconnect() {
     this.closedByUser = true;
+    this.reconnectDeadline = 0;
+    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = null;
     if (this.socket) this.socket.close(1000, "Client left room");
     this.socket = null;
   }
