@@ -25,6 +25,6 @@
   ],
   "vars": {
     "ALLOWED_ORIGINS": "https://multiplayer-dev.esto-chomal-game.pages.dev",
-    "GOOGLE_CLIENT_ID": "REPLACE_WITH_STAGING_GOOGLE_WEB_CLIENT_ID"
+    "GOOGLE_CLIENT_ID": ""
   }
 }
