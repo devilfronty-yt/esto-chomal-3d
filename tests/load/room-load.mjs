@@ -193,9 +193,14 @@ async function run() {
 
   await Promise.all(connectedRooms.map(async ({ roomCode, clients }) => {
     for (const client of clients) client.socket.send(JSON.stringify({ type: "ready", ready: true }));
-    await waitForRoomReady(roomCode, clients.length);
+    const readySnapshot = await waitForRoomReady(roomCode, clients.length);
+    // The Worker chooses the host using the first row from ORDER BY joined_at.
+    // Concurrent HTTP joins can finish in a different order than the clients array.
+    const hostPlayerId = readySnapshot.players[0].player_id;
+    const hostClient = clients.find((client) => client.playerId === hostPlayerId);
+    if (!hostClient) throw new Error(`Host seat missing in ${roomCode}`);
     const started = clients.map((client) => waitForPacket(client.socket, "game_started"));
-    clients[0].socket.send(JSON.stringify({ type: "start_game" }));
+    hostClient.socket.send(JSON.stringify({ type: "start_game" }));
     const packets = await Promise.all(started);
     const revision = packets[0].snapshot.state.revision;
     if (!packets.every((packet) => packet.snapshot.state.revision === revision)) {
