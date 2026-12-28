@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Multiplayer browser recovery test</title></head>
+<body>
+  <button id="create-room" type="button">Create and join room</button>
+  <button id="leave-room" type="button">Leave room</button>
+  <output id="status" data-testid="status">idle</output>
+  <script type="module">
+    import { ChomalMultiplayerClient } from "../../multiplayer/client.js";
+    import { saveOnlineRoomSession, loadOnlineRoomSession, clearOnlineRoomSession } from "../../multiplayer/session-store.js";
+
+    const apiBase = "http://127.0.0.1:8787";
+    const status = document.querySelector("#status");
+    let client = null;
+
+    function setStatus(value) {
+      status.textContent = JSON.stringify(value);
+    }
+
+    function connect(session, recoverySnapshot = null) {
+      client = new ChomalMultiplayerClient(session);
+      client.addEventListener("authenticated", (event) => {
+        setStatus({
+          type: "authenticated",
+          playerId: event.detail.playerId,
+          roomCode: event.detail.snapshot.roomCode,
+          reconnected: Boolean(event.detail.reconnected),
+          revision: event.detail.snapshot.state.revision,
+          phase: event.detail.snapshot.state.phase
+        });
+      });
+      client.addEventListener("error", (event) => setStatus({ type: "error", code: event.detail.code }));
+      client.addEventListener("reconnecting", (event) => setStatus({ type: "reconnecting", attempt: event.detail.attempt }));
+      client.connect();
+      if (recoverySnapshot) window.__recoverySnapshot = recoverySnapshot;
+    }
+
+    document.querySelector("#create-room").addEventListener("click", async () => {
+      try {
+        const room = await ChomalMultiplayerClient.createRoom(apiBase, { playerCount: 2 });
+        const joined = await ChomalMultiplayerClient.joinRoom(apiBase, room.roomCode, "Browser Recovery");
+        const session = { apiBase, roomCode: joined.roomCode, playerId: joined.playerId, token: joined.token };
+        saveOnlineRoomSession(session);
+        connect(session);
+        setStatus({ type: "joining", roomCode: room.roomCode, playerId: joined.playerId });
+      } catch (error) {
+        setStatus({ type: "error", message: error.message });
+      }
+    });
+
+    document.querySelector("#leave-room").addEventListener("click", () => {
+      if (client) client.disconnect();
+      clearOnlineRoomSession();
+      setStatus({ type: "left" });
+    });
+
+    const saved = loadOnlineRoomSession();
+    if (saved) {
+      try {
+        const snapshotResponse = await fetch(`${saved.apiBase}/api/rooms/${saved.roomCode}`);
+        if (!snapshotResponse.ok) throw new Error("ROOM_NOT_AVAILABLE");
+        const snapshot = await snapshotResponse.json();
+        if (!snapshot.players.some((player) => player.player_id === saved.playerId)) throw new Error("SEAT_NOT_FOUND");
+        setStatus({ type: "restoring", roomCode: saved.roomCode, playerId: saved.playerId });
+        // Allow the previous page's WebSocket close event to establish its server-side grace window.
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        connect(saved, snapshot);
+      } catch (error) {
+        clearOnlineRoomSession();
+        setStatus({ type: "error", message: error.message });
+      }
+    }
+  </script>
+</body>
+</html>
