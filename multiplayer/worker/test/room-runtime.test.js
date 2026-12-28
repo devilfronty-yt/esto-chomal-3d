@@ -1,5 +1,6 @@
-import { SELF } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { env } from "cloudflare:workers";
+import { runDurableObjectAlarm, SELF } from "cloudflare:test";
+import { describe, expect, it, vi } from "vitest";
 
 describe("multiplayer Worker + Durable Object runtime", () => {
   it("creates a SQLite-backed room, admits players, and exposes a sanitized snapshot", async () => {
@@ -169,6 +170,16 @@ describe("two-player WebSocket match flow", () => {
     expect(rollPacketOne.snapshot.state.phase).toBe("MOVE");
     expect(rollPacketOne.event.validTokenIds.length).toBeGreaterThan(0);
 
+    const staleRevisionError = nextPacket(activeSocket, "error", (packet) => packet.code === "STALE_REVISION");
+    activeSocket.send(JSON.stringify({
+      type: "game_action",
+      actionId: "staleaction0000001",
+      expectedRevision: state.revision,
+      action: { type: "roll" },
+    }));
+    const stalePacket = await staleRevisionError;
+    expect(stalePacket.revision).toBe(rollPacketOne.snapshot.state.revision);
+
     const duplicate = nextPacket(activeSocket, "error", (packet) => packet.code === "DUPLICATE_ACTION");
     activeSocket.send(JSON.stringify(rollAction));
     await duplicate;
@@ -204,9 +215,65 @@ describe("two-player WebSocket match flow", () => {
     const reconnected = await connectRoomPlayer(roomCode, activeToken);
     expect(reconnected.packet.playerId).toBe(activePlayerId);
     expect(reconnected.packet.reconnected).toBe(true);
+    expect(reconnected.packet.snapshot.state.revision).toBe(movePacketOne.snapshot.state.revision);
+    expect(reconnected.packet.snapshot.state.playerSeats[String(currentSeat)]).toBe(activePlayerId);
     await onlinePresence;
 
     reconnected.socket.close(1000, "test complete");
     peerSocket.close(1000, "test complete");
+  });
+});
+
+
+describe("Durable Object reconnect expiry alarm", () => {
+  it("expires a disconnected seat after its 60-second grace and rejects its reconnect token", async () => {
+    const createdResponse = await SELF.fetch("https://game.test/api/rooms", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ playerCount: 2 }),
+    });
+    expect(createdResponse.status).toBe(201);
+    const { roomCode } = await createdResponse.json();
+
+    const joinResponse = await SELF.fetch(`https://game.test/api/rooms/${roomCode}/join`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ displayName: "Expiry Player" }),
+    });
+    expect(joinResponse.status).toBe(201);
+    const player = await joinResponse.json();
+    const connected = await connectRoomPlayer(roomCode, player.token);
+
+    const reconnectingPresence = nextPacket(connected.socket, "presence_update", (packet) =>
+      packet.snapshot.players.some((entry) => entry.player_id === player.playerId && entry.connectionStatus === "reconnecting")
+    );
+    connected.socket.close(1001, "simulate disconnect before expiry");
+    await reconnectingPresence;
+
+    const roomStub = env.GAME_ROOMS.getByName(roomCode);
+    const originalNow = Date.now;
+    try {
+      vi.setSystemTime(originalNow() + 61000);
+      expect(await runDurableObjectAlarm(roomStub)).toBe(true);
+    } finally {
+      vi.setSystemTime(originalNow());
+    }
+
+    const snapshotResponse = await SELF.fetch(`https://game.test/api/rooms/${roomCode}`);
+    expect(snapshotResponse.status).toBe(200);
+    const snapshot = await snapshotResponse.json();
+    const expiredPlayer = snapshot.players.find((entry) => entry.player_id === player.playerId);
+    expect(expiredPlayer.connectionStatus).toBe("offline");
+
+    const wsResponse = await SELF.fetch(`https://game.test/api/rooms/${roomCode}/ws`, {
+      headers: { Upgrade: "websocket", Origin: "https://game.test" },
+    });
+    expect(wsResponse.status).toBe(101);
+    const socket = wsResponse.webSocket;
+    socket.accept();
+    const expiredAuth = nextPacket(socket, "error", (packet) => packet.code === "RECONNECT_EXPIRED");
+    socket.send(JSON.stringify({ type: "auth", token: player.token }));
+    await expiredAuth;
+    socket.close(1000, "test complete");
   });
 });
