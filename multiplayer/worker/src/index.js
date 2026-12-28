@@ -294,7 +294,8 @@ export class GameRoom extends DurableObject {
           avatar_key TEXT,
           avatar_preset TEXT NOT NULL DEFAULT 'avatar-01',
           online INTEGER NOT NULL DEFAULT 0,
-          reconnect_deadline INTEGER
+          reconnect_deadline INTEGER,
+          reconnect_expired INTEGER NOT NULL DEFAULT 0
         );
         CREATE TABLE IF NOT EXISTS processed_actions (
           action_id TEXT PRIMARY KEY,
@@ -461,7 +462,7 @@ export class GameRoom extends DurableObject {
     // Expose only fields required by the public lobby. Account identifiers and
     // private storage keys must never be broadcast to other room participants.
     const players = this.ctx.storage.sql.exec("SELECT player_id, display_name, joined_at, ready, avatar_preset, online, reconnect_deadline FROM players ORDER BY joined_at").toArray()
-      .map((player) => ({ ...player, connectionStatus: player.online ? "online" : player.reconnect_deadline && Number(player.reconnect_deadline) > Date.now() ? "reconnecting" : "offline" }));
+      .map((player) => ({ ...player, connectionStatus: player.online ? "online" : player.reconnect_expired ? "offline" : player.reconnect_deadline && Number(player.reconnect_deadline) > Date.now() ? "reconnecting" : "offline" }));
     return { roomCode: room.code, playerLimit: room.player_limit, status: room.status, createdAt: room.created_at, players, state: JSON.parse(room.state_json) };
   }
 
@@ -478,13 +479,13 @@ export class GameRoom extends DurableObject {
   }
 
   async scheduleReconnectExpiry() {
-    const row = this.ctx.storage.sql.exec("SELECT MIN(reconnect_deadline) AS deadline FROM players WHERE online = 0 AND reconnect_deadline IS NOT NULL").toArray()[0];
+    const row = this.ctx.storage.sql.exec("SELECT MIN(reconnect_deadline) AS deadline FROM players WHERE online = 0 AND reconnect_expired = 0 AND reconnect_deadline IS NOT NULL").toArray()[0];
     if (row?.deadline) await this.ctx.storage.setAlarm(Number(row.deadline));
     else await this.ctx.storage.deleteAlarm();
   }
 
   async alarm() {
-    this.ctx.storage.sql.exec("UPDATE players SET reconnect_deadline = NULL WHERE online = 0 AND reconnect_deadline IS NOT NULL AND reconnect_deadline <= ?", Date.now());
+    this.ctx.storage.sql.exec("UPDATE players SET reconnect_expired = 1 WHERE online = 0 AND reconnect_expired = 0 AND reconnect_deadline IS NOT NULL AND reconnect_deadline <= ?", Date.now());
     this.broadcast({ type: "presence_update", snapshot: this.snapshotData() });
     await this.scheduleReconnectExpiry();
   }
@@ -498,9 +499,9 @@ export class GameRoom extends DurableObject {
     if (!attachment.authenticated) {
       if (packet.type !== "auth" || typeof packet.token !== "string") return this.sendError(ws, "AUTH_REQUIRED");
       const tokenHash = await sha256(packet.token);
-      const player = this.ctx.storage.sql.exec("SELECT player_id, display_name, reconnect_deadline FROM players WHERE token_hash = ?", tokenHash).toArray()[0];
+      const player = this.ctx.storage.sql.exec("SELECT player_id, display_name, reconnect_deadline, reconnect_expired FROM players WHERE token_hash = ?", tokenHash).toArray()[0];
       if (!player) return this.sendError(ws, "AUTH_FAILED");
-      if (player.reconnect_deadline && Number(player.reconnect_deadline) < Date.now()) return this.sendError(ws, "RECONNECT_EXPIRED");
+      if (player.reconnect_expired || (player.reconnect_deadline && Number(player.reconnect_deadline) < Date.now())) return this.sendError(ws, "RECONNECT_EXPIRED");
       for (const existing of this.ctx.getWebSockets()) {
         const attached = existing.deserializeAttachment();
         if (attached?.authenticated && attached.playerId === player.player_id && existing !== ws) {
@@ -508,7 +509,7 @@ export class GameRoom extends DurableObject {
         }
       }
       ws.serializeAttachment({ authenticated: true, playerId: player.player_id });
-      this.ctx.storage.sql.exec("UPDATE players SET online = 1, reconnect_deadline = NULL WHERE player_id = ?", player.player_id);
+      this.ctx.storage.sql.exec("UPDATE players SET online = 1, reconnect_deadline = NULL, reconnect_expired = 0 WHERE player_id = ?", player.player_id);
       ws.send(JSON.stringify({ type: "authenticated", playerId: player.player_id, snapshot: this.snapshotData(), reconnected: Boolean(player.reconnect_deadline) }));
       this.broadcast({ type: "presence_update", snapshot: this.snapshotData() });
       await this.scheduleReconnectExpiry();
