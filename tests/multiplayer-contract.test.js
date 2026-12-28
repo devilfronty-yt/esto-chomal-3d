@@ -120,3 +120,24 @@ test("developer bomb control is debug-only", async () => {
  const app = await readFile(new URL("../app.js", import.meta.url), "utf8");
  assert.ok(app.includes("get('debug') === '1'"));
 });
+
+
+test("online toggle has one authoritative click listener", async () => {
+ const app = await readFile(new URL("../app.js", import.meta.url), "utf8");
+ const matches = app.match(/el\\.onlineToggle\\?\\.addEventListener\\('click'/g) || [];
+ assert.equal(matches.length, 1);
+});
+
+test("online sync fast-forwards authoritative snapshots while suppressing overlapping animations", async () => {
+ const app = await readFile(new URL("../app.js", import.meta.url), "utf8");
+ assert.ok(app.includes("onlineAnimationInFlight ||"));
+ assert.ok(app.includes("if (skipAnimation) scene3d.hideCowries();"));
+ assert.ok(app.includes("scene3d.syncTokens(game);"));
+ assert.ok(app.includes("scene3d.updateTokenPositions(game);"));
+});
+
+test("WebGL canvas uses an opaque clear surface for mobile WebViews", async () => {
+ const scene = await readFile(new URL("../js/scene-3d.js", import.meta.url), "utf8");
+ assert.ok(scene.includes("alpha: false"));
+ assert.ok(scene.includes("this.scene.background = new THREE.Color(0x140c08)"));
+});

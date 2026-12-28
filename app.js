@@ -22,6 +22,7 @@ let onlineActionPending = false;
 let onlineAutoRollTimer = null;
 let onlineSyncGeneration = 0;
 let onlineLatestRevision = -1;
+let onlineAnimationInFlight = false;
 const STAGING_MULTIPLAYER_API = "https://esto-chomal-multiplayer-staging.nb858516.workers.dev";
 
 const el = {
@@ -508,17 +509,19 @@ async function syncOnlineGame(packet) {
   if (incomingRevision <= onlineLatestRevision) return;
   const generation = ++onlineSyncGeneration;
   const previousRevision = onlineLatestRevision;
-  const skipAnimation = document.hidden || (previousRevision >= 0 && incomingRevision > previousRevision + 1);
+  const skipAnimation = document.hidden || onlineAnimationInFlight || (previousRevision >= 0 && incomingRevision > previousRevision + 1);
   onlineLatestRevision = incomingRevision;
   const event = packet.event;
+  if (skipAnimation) scene3d.hideCowries();
+  if (!skipAnimation && (event?.type === 'rolled' && event.roll?.faces || event?.type === 'moved' && event.result)) onlineAnimationInFlight = true;
   if (!skipAnimation && event?.type === 'rolled' && event.roll?.faces) {
-    await scene3d.animateCowrieThrow(event.roll.faces);
+    try { await scene3d.animateCowrieThrow(event.roll.faces); } finally { onlineAnimationInFlight = false; }
   }
   if (!skipAnimation && event?.type === 'moved' && event.result) {
     const move = event.result;
     const movingPlayer = game?.players.find((p) => p.id === game.currentPlayer.id);
     if (movingPlayer && Array.isArray(move.movedIds)) {
-      await Promise.all(move.movedIds.map((id) => scene3d.animateTokenHop(movingPlayer.id, id, move.fromStep, move.toStep)));
+      try { await Promise.all(move.movedIds.map((id) => scene3d.animateTokenHop(movingPlayer.id, id, move.fromStep, move.toStep))); } finally { onlineAnimationInFlight = false; }
     }
     scene3d.hideCowries();
   }
@@ -901,9 +904,6 @@ document.querySelectorAll('#count-group .seg-btn').forEach((btn) => {
   });
 });
 
-el.onlineToggle?.addEventListener('click', () => {
-  el.onlinePanel.classList.toggle('hidden');
-});
 el.btnCreateRoom?.addEventListener('click', async () => {
   try { await enterOnlineRoom('', true); }
   catch (error) { setOnlineStatus(error.message); }
