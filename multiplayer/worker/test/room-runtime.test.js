@@ -287,3 +287,163 @@ describe("Durable Object reconnect expiry alarm", () => {
     peer.socket.close(1000, "test complete");
   });
 });
+
+
+describe("multi-seat and match lifecycle integration", () => {
+  it.each([3, 4])("starts a %i-player room with every human mapped to a distinct game seat", async (playerCount) => {
+    const created = await SELF.fetch("https://game.test/api/rooms", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ playerCount }),
+    });
+    expect(created.status).toBe(201);
+    const { roomCode } = await created.json();
+
+    const players = [];
+    for (let index = 0; index < playerCount; index += 1) {
+      const response = await SELF.fetch(`https://game.test/api/rooms/${roomCode}/join`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ displayName: `Seat ${index + 1}` }),
+      });
+      expect(response.status).toBe(201);
+      players.push(await response.json());
+    }
+    const clients = await Promise.all(players.map((player) => connectRoomPlayer(roomCode, player.token)));
+    for (const client of clients) client.socket.send(JSON.stringify({ type: "ready", ready: true }));
+
+    const started = clients.map((client) => nextPacket(client.socket, "game_started"));
+    clients[0].socket.send(JSON.stringify({ type: "start_game" }));
+    const packets = await Promise.all(started);
+    const state = packets[0].snapshot.state;
+    expect(state.phase).toBe("THROW");
+    expect(state.game.players).toHaveLength(playerCount);
+    expect(Object.keys(state.playerSeats)).toHaveLength(playerCount);
+    expect(new Set(Object.values(state.playerSeats))).toEqual(new Set(players.map((player) => player.playerId)));
+    expect(packets.every((packet) => packet.snapshot.state.revision === state.revision)).toBe(true);
+
+    for (const client of clients) client.socket.close(1000, "test complete");
+  });
+
+  it("serializes simultaneous actions at one revision so only one can commit", async () => {
+    const created = await SELF.fetch("https://game.test/api/rooms", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ playerCount: 2 }),
+    });
+    expect(created.status).toBe(201);
+    const { roomCode } = await created.json();
+    const players = [];
+    for (const displayName of ["Race One", "Race Two"]) {
+      const response = await SELF.fetch(`https://game.test/api/rooms/${roomCode}/join`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ displayName }),
+      });
+      expect(response.status).toBe(201);
+      players.push(await response.json());
+    }
+    const clients = await Promise.all(players.map((player) => connectRoomPlayer(roomCode, player.token)));
+    for (const client of clients) client.socket.send(JSON.stringify({ type: "ready", ready: true }));
+    const started = clients.map((client) => nextPacket(client.socket, "game_started"));
+    clients[0].socket.send(JSON.stringify({ type: "start_game" }));
+    const [startedPacket] = await Promise.all(started);
+    const state = startedPacket.snapshot.state;
+    const activePlayerId = state.playerSeats[String(state.game.players[state.game.turnIdx].id)];
+    const activeIndex = players.findIndex((player) => player.playerId === activePlayerId);
+    const activeSocket = clients[activeIndex].socket;
+
+    const committed = nextPacket(activeSocket, "game_state");
+    const rejected = nextPacket(activeSocket, "error", (packet) => packet.code === "STALE_REVISION");
+    activeSocket.send(JSON.stringify({
+      type: "game_action",
+      actionId: "concurrentaction001",
+      expectedRevision: state.revision,
+      action: { type: "roll" },
+    }));
+    activeSocket.send(JSON.stringify({
+      type: "game_action",
+      actionId: "concurrentaction002",
+      expectedRevision: state.revision,
+      action: { type: "roll" },
+    }));
+
+    const [commitPacket, rejectPacket] = await Promise.all([committed, rejected]);
+    expect(commitPacket.snapshot.state.revision).toBe(state.revision + 1);
+    expect(rejectPacket.revision).toBe(commitPacket.snapshot.state.revision);
+    const snapshotResponse = await SELF.fetch(`https://game.test/api/rooms/${roomCode}`);
+    const snapshot = await snapshotResponse.json();
+    expect(snapshot.state.revision).toBe(state.revision + 1);
+
+    for (const client of clients) client.socket.close(1000, "test complete");
+  });
+
+  it("broadcasts a terminal match state and winner when the final token reaches home", async () => {
+    const created = await SELF.fetch("https://game.test/api/rooms", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ playerCount: 2 }),
+    });
+    expect(created.status).toBe(201);
+    const { roomCode } = await created.json();
+    const players = [];
+    for (const displayName of ["Final One", "Final Two"]) {
+      const response = await SELF.fetch(`https://game.test/api/rooms/${roomCode}/join`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ displayName }),
+      });
+      expect(response.status).toBe(201);
+      players.push(await response.json());
+    }
+    const clients = await Promise.all(players.map((player) => connectRoomPlayer(roomCode, player.token)));
+    for (const client of clients) client.socket.send(JSON.stringify({ type: "ready", ready: true }));
+    const started = clients.map((client) => nextPacket(client.socket, "game_started"));
+    clients[0].socket.send(JSON.stringify({ type: "start_game" }));
+    const [startedPacket] = await Promise.all(started);
+    const state = startedPacket.snapshot.state;
+    const currentSeat = state.game.players[state.game.turnIdx].id;
+    const activePlayerId = state.playerSeats[String(currentSeat)];
+    const activeIndex = players.findIndex((player) => player.playerId === activePlayerId);
+    const activeSocket = clients[activeIndex].socket;
+
+    const roomStub = env.GAME_ROOMS.getByName(roomCode);
+    await runInDurableObject(roomStub, async (_instance, durableState) => {
+      const roomRow = durableState.storage.sql.exec("SELECT state_json FROM room WHERE id = 1").one();
+      const seeded = JSON.parse(roomRow.state_json);
+      seeded.phase = "MOVE";
+      seeded.revision += 1;
+      seeded.game.phase = "MOVE";
+      seeded.game.currentRoll = 1;
+      seeded.game.turnIdx = seeded.game.players.findIndex((player) => player.id === currentSeat);
+      seeded.game.finishOrder = [];
+      seeded.game.winner = null;
+      const currentPlayer = seeded.game.players.find((player) => player.id === currentSeat);
+      currentPlayer.hasCaptured = true;
+      currentPlayer.tokens.forEach((token, index) => { token.step = index === 3 ? 23 : 24; });
+      for (const player of seeded.game.players) {
+        if (player.id !== currentSeat) player.tokens.forEach((token) => { token.step = 24; });
+      }
+      durableState.storage.sql.exec("UPDATE room SET state_json = ? WHERE id = 1", JSON.stringify(seeded));
+    });
+
+    const finishedOne = nextPacket(activeSocket, "game_state");
+    const finishedTwo = nextPacket(clients[1 - activeIndex].socket, "game_state");
+    activeSocket.send(JSON.stringify({
+      type: "game_action",
+      actionId: "finaltokenmove0001",
+      expectedRevision: state.revision + 1,
+      action: { type: "move", tokenId: 3, pair: false },
+    }));
+    const [finalPacketOne, finalPacketTwo] = await Promise.all([finishedOne, finishedTwo]);
+    for (const packet of [finalPacketOne, finalPacketTwo]) {
+      expect(packet.snapshot.state.phase).toBe("WON");
+      expect(packet.snapshot.state.game.winner).toBe(currentSeat);
+      expect(packet.snapshot.status).toBe("FINISHED");
+    }
+    expect(finalPacketOne.snapshot.state.revision).toBe(finalPacketTwo.snapshot.state.revision);
+    expect(finalPacketOne.snapshot.state.game.finishOrder).toContain(currentSeat);
+
+    for (const client of clients) client.socket.close(1000, "test complete");
+  });
+});
