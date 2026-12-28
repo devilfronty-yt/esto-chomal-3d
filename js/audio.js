@@ -3,84 +3,163 @@ class SoundEngine {
     this.ctx = null;
     this.noiseBuffer = null;
     this.buffers = new Map();
+    this.audioErrors = new Map();
     this.loadingStarted = false;
+    this.loadingPromise = null;
     this.muted = false;
     this.musicEnabled = true;
-    this.lobbyMusic = new Audio('assets/sfx/lobby_music.ogg');
+    this.lobbyMusic = new Audio(this.assetUrl('assets/sfx/lobby_music.ogg'));
     this.lobbyMusic.loop = true;
     this.lobbyMusic.volume = 0.42;
     this.lobbyMusic.preload = 'auto';
-    this.captureLaugh = new Audio('assets/capture_laugh.mp3');
+    this.captureLaugh = new Audio(this.assetUrl('assets/capture_laugh.mp3'));
     this.captureLaugh.preload = 'auto';
+
+    // Mobile browsers require audio to be unlocked by a real user gesture.
+    this._unlockOnGesture = () => {
+      this.unlock();
+    };
+    window.addEventListener('pointerdown', this._unlockOnGesture, { passive: true });
+    window.addEventListener('keydown', this._unlockOnGesture);
+  }
+
+  assetUrl(path) {
+    // Resolve from this module so the game also works when hosted in a subdirectory.
+    return new URL(`../${path.replace(/^\\//, '')}`, import.meta.url).href;
   }
 
   ensureCtx() {
     if (this.muted) return null;
     if (!this.ctx) {
       const AC = window.AudioContext || window.webkitAudioContext;
-      if (AC) this.ctx = new AC();
+      if (!AC) {
+        this.audioErrors.set('AudioContext', 'Web Audio API is not supported by this browser.');
+        return null;
+      }
+      try {
+        this.ctx = new AC();
+      } catch (error) {
+        this.audioErrors.set('AudioContext', error?.message || String(error));
+        return null;
+      }
     }
-    if (this.ctx && this.ctx.state === 'suspended') {
-      this.ctx.resume().catch(() => {});
+
+    if (this.ctx.state === 'suspended') {
+      this.ctx.resume().catch((error) => {
+        this.audioErrors.set('resume', error?.message || String(error));
+      });
     }
+
     if (this.ctx && !this.noiseBuffer) {
-      const len = this.ctx.sampleRate * 0.5;
+      const len = Math.floor(this.ctx.sampleRate * 0.5);
       const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
       const data = buf.getChannelData(0);
       for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
       this.noiseBuffer = buf;
     }
-    if (this.ctx && !this.loadingStarted) {
-      this.loadingStarted = true;
-      const sfxList = {
-        capture: 'assets/capture_laugh.mp3',
-        funny1: 'assets/sfx/funny_1.ogg',
-        funny2: 'assets/sfx/funny_2.ogg',
-        funny3: 'assets/sfx/funny_3.wav',
-        funny4: 'assets/sfx/funny_4.wav',
-        funny5: 'assets/sfx/funny_5.wav',
-        funny6: 'assets/sfx/funny_6.wav',
-        funny7: 'assets/sfx/funny_7.wav',
-        funny8: 'assets/sfx/funny_8.wav',
-        funny9: 'assets/sfx/funny_9.wav',
-        funny10: 'assets/sfx/funny_10.wav',
-        diceShake: 'assets/sfx/dice_shake_1.ogg',
-        diceThrow1: 'assets/sfx/dice_throw_1.ogg',
-        diceThrow2: 'assets/sfx/dice_throw_2.ogg',
-        chipsCollide: 'assets/sfx/chips_collide_1.ogg',
-        woodHop1: 'assets/sfx/wood_hop_1.ogg',
-        woodHop2: 'assets/sfx/wood_hop_2.ogg',
-        uiClick: 'assets/sfx/ui_click.ogg',
-        chime: 'assets/sfx/chime.ogg',
-        powerGlass: 'assets/sfx/power_glass.ogg',
-        frog: 'assets/sfx/critters/frog.ogg',
-        cricket: 'assets/sfx/critters/cricket.ogg'
-      };
-      for (const [key, url] of Object.entries(sfxList)) {
-        fetch(url)
-          .then((r) => r.arrayBuffer())
-          .then((ab) => this.ctx.decodeAudioData(ab))
-          .then((decoded) => { this.buffers.set(key, decoded); })
-          .catch(() => {});
-      }
-    }
+
+    if (this.ctx && !this.loadingStarted) this.preload();
     return this.ctx;
   }
 
+  async unlock() {
+    if (this.muted) return false;
+    const ctx = this.ensureCtx();
+    if (!ctx) return false;
+    try {
+      // Invoke resume directly from the pointer/key gesture handler.
+      if (ctx.state !== 'running') await ctx.resume();
+      if (ctx.state === 'running') {
+        window.removeEventListener('pointerdown', this._unlockOnGesture);
+        window.removeEventListener('keydown', this._unlockOnGesture);
+        this.preload();
+        return true;
+      }
+    } catch (error) {
+      this.audioErrors.set('resume', error?.message || String(error));
+    }
+    return false;
+  }
+
+  preload() {
+    if (this.loadingPromise) return this.loadingPromise;
+    const ctx = this.ctx;
+    if (!ctx) return Promise.resolve([]);
+
+    const sfxList = {
+      capture: 'assets/capture_laugh.mp3',
+      funny1: 'assets/sfx/funny_1.ogg',
+      funny2: 'assets/sfx/funny_2.ogg',
+      funny3: 'assets/sfx/funny_3.wav',
+      funny4: 'assets/sfx/funny_4.wav',
+      funny5: 'assets/sfx/funny_5.wav',
+      funny6: 'assets/sfx/funny_6.wav',
+      funny7: 'assets/sfx/funny_7.wav',
+      funny8: 'assets/sfx/funny_8.wav',
+      funny9: 'assets/sfx/funny_9.wav',
+      funny10: 'assets/sfx/funny_10.wav',
+      diceShake: 'assets/sfx/dice_shake_1.ogg',
+      diceThrow1: 'assets/sfx/dice_throw_1.ogg',
+      diceThrow2: 'assets/sfx/dice_throw_2.ogg',
+      chipsCollide: 'assets/sfx/chips_collide_1.ogg',
+      woodHop1: 'assets/sfx/wood_hop_1.ogg',
+      woodHop2: 'assets/sfx/wood_hop_2.ogg',
+      uiClick: 'assets/sfx/ui_click.ogg',
+      chime: 'assets/sfx/chime.ogg',
+      powerGlass: 'assets/sfx/power_glass.ogg',
+      frog: 'assets/sfx/critters/frog.ogg',
+      cricket: 'assets/sfx/critters/cricket.ogg'
+    };
+
+    this.loadingStarted = true;
+    this.loadingPromise = Promise.allSettled(
+      Object.entries(sfxList).map(async ([key, path]) => {
+        const response = await fetch(this.assetUrl(path), { cache: 'force-cache' });
+        if (!response.ok) throw new Error(`${response.status} ${response.statusText}: ${path}`);
+        const encoded = await response.arrayBuffer();
+        const decoded = await ctx.decodeAudioData(encoded.slice(0));
+        this.buffers.set(key, decoded);
+        this.audioErrors.delete(key);
+        return key;
+      })
+    ).then((results) => {
+      results.forEach((result, index) => {
+        if (result.status === 'rejected') {
+          const key = Object.keys(sfxList)[index];
+          this.audioErrors.set(key, result.reason?.message || String(result.reason));
+        }
+      });
+      return results;
+    }).catch((error) => {
+      this.audioErrors.set('preload', error?.message || String(error));
+      return [];
+    });
+
+    return this.loadingPromise;
+  }
+
   playBuffer(key, volume = 1.0, rate = 1.0, delay = 0) {
+    if (this.muted) return false;
     const ctx = this.ensureCtx();
     if (!ctx) return false;
     const buf = this.buffers.get(key);
     if (!buf) return false;
-    const src = ctx.createBufferSource();
-    src.buffer = buf;
-    src.playbackRate.value = rate;
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(volume, ctx.currentTime + delay);
-    src.connect(g);
-    g.connect(ctx.destination);
-    src.start(ctx.currentTime + delay);
-    return true;
+
+    try {
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.playbackRate.value = rate;
+      const gain = ctx.createGain();
+      const startAt = ctx.currentTime + Math.max(0, delay);
+      gain.gain.setValueAtTime(Math.max(0, volume), startAt);
+      src.connect(gain);
+      gain.connect(ctx.destination);
+      src.start(startAt);
+      return true;
+    } catch (error) {
+      this.audioErrors.set(`play:${key}`, error?.message || String(error));
+      return false;
+    }
   }
 
   playCowrieHit(intensity = 1.0, delay = 0) {
