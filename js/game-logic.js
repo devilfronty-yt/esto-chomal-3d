@@ -43,11 +43,12 @@ export function getPlayerCoord(playerId, step) {
 }
 
 export class ChomalGame {
-  constructor({ mode = 'ai', playerCount = 4, captureGate = true, powerTiles = true }) {
+  constructor({ mode = 'ai', playerCount = 4, captureGate = true, powerTiles = true, random = Math.random }) {
     this.mode = mode;
     this.playerCount = playerCount;
     this.captureGate = captureGate;
     this.powerTiles = powerTiles;
+    this.random = random;
 
     // For 2 players, place them opposite (0 and 2)
     const activeIds = playerCount === 2 ? [0, 2] : playerCount === 3 ? [0, 1, 2] : [0, 1, 2, 3];
@@ -65,12 +66,64 @@ export class ChomalGame {
       }))
     }));
 
-    this.turnIdx = Math.floor(Math.random() * this.players.length);
+    this.turnIdx = Math.floor(this.random() * this.players.length);
     this.phase = 'THROW'; // THROW | MOVE | ANIMATING | WON
     this.currentRoll = 0;
     this.cowrieFaces = [true, false, true, false];
     this.finishOrder = []; // [1st, 2nd, 3rd, ...loser]
     this.winner = null;
+  }
+
+  toJSON() {
+    return {
+      mode: this.mode,
+      playerCount: this.playerCount,
+      captureGate: this.captureGate,
+      powerTiles: this.powerTiles,
+      players: this.players.map((p) => ({
+        id: p.id,
+        isAI: p.isAI,
+        hasCaptured: p.hasCaptured,
+        boostNext: p.boostNext,
+        tokens: p.tokens.map((t) => ({ id: t.id, playerId: t.playerId, step: t.step, shield: t.shield }))
+      })),
+      turnIdx: this.turnIdx,
+      phase: this.phase,
+      currentRoll: this.currentRoll,
+      cowrieFaces: [...this.cowrieFaces],
+      finishOrder: this.finishOrder.map((p) => p.id),
+      winner: this.winner ? this.winner.id : null
+    };
+  }
+
+  static fromJSON(data, { random = Math.random } = {}) {
+    if (!data || !Array.isArray(data.players) || !Number.isInteger(data.turnIdx)) {
+      throw new TypeError('Invalid ChomalGame snapshot');
+    }
+    const game = Object.create(ChomalGame.prototype);
+    game.mode = data.mode;
+    game.playerCount = data.playerCount;
+    game.captureGate = Boolean(data.captureGate);
+    game.powerTiles = Boolean(data.powerTiles);
+    game.random = random;
+    game.players = data.players.map((p) => ({
+      id: p.id,
+      isAI: Boolean(p.isAI),
+      hasCaptured: Boolean(p.hasCaptured),
+      boostNext: Boolean(p.boostNext),
+      tokens: p.tokens.map((t) => ({ ...t }))
+    }));
+    game.turnIdx = data.turnIdx;
+    game.phase = data.phase;
+    game.currentRoll = data.currentRoll;
+    game.cowrieFaces = [...data.cowrieFaces];
+    const byId = new Map(game.players.map((p) => [p.id, p]));
+    game.finishOrder = data.finishOrder.map((id) => byId.get(id)).filter(Boolean);
+    game.winner = data.winner === null ? null : (byId.get(data.winner) || null);
+    if (game.turnIdx < 0 || game.turnIdx >= game.players.length) {
+      throw new TypeError('Invalid ChomalGame turn index');
+    }
+    return game;
   }
 
   get currentPlayer() {
@@ -83,7 +136,7 @@ export class ChomalGame {
     for (let i = 0; i < openCount; i++) faces[i] = true;
     // Shuffle faces so cowrie positions look natural
     for (let i = 3; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
+      const j = Math.floor(this.random() * (i + 1));
       [faces[i], faces[j]] = [faces[j], faces[i]];
     }
     return faces;
@@ -137,7 +190,7 @@ export class ChomalGame {
 
   rollCowries() {
     const p = this.currentPlayer;
-    const faces = [0, 1, 2, 3].map(() => Math.random() < 0.5);
+    const faces = [0, 1, 2, 3].map(() => this.random() < 0.5);
     const openCount = faces.filter(Boolean).length;
     let value = openCount === 0 ? 8 : openCount;
 
@@ -336,7 +389,7 @@ export class ChomalGame {
       const [cr, cc] = getPlayerCoord(p.id, tok.step);
       if (!SAFE_KEYS.has(cellKey(cr, cc)) && tok.step > 0) score += 12;
 
-      score += Math.random() * 4;
+      score += this.random() * 4;
       if (score > bestScore) {
         bestScore = score;
         best = tok;

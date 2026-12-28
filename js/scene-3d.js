@@ -185,7 +185,9 @@ export class Scene3D {
 
   initRenderer() {
     this.scene = new THREE.Scene();
-    this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true, alpha: true });
+    this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true, alpha: true, preserveDrawingBuffer: true, powerPreference: 'high-performance' });
+    this.scene.background = null;
+    this.renderer.setClearColor(0x000000, 0);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -480,6 +482,11 @@ export class Scene3D {
     });
 
     return new THREE.CanvasTexture(cv);
+  }
+
+  setViewerSeat(seatId) {
+    const angles = { 0: 0, 1: -Math.PI / 2, 2: Math.PI, 3: Math.PI / 2 };
+    this.boardGroup.rotation.y = angles[seatId] ?? 0;
   }
 
   buildBoard() {

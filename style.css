@@ -60,7 +60,10 @@ html, body {
   width: 100%;
   height: 100%;
   display: block;
+  z-index: 0;
   touch-action: none;
+  background: linear-gradient(180deg, rgba(16, 5, 1, 0.42) 0%, rgba(16, 5, 1, 0.58) 100%),
+    url('assets/lobby_bg.jpg') center/cover no-repeat;
 }
 
 .hidden {
@@ -1071,3 +1074,71 @@ html, body {
   border-radius: 50%;
   border: 1.5px solid #fff;
 }
+
+
+/* Online multiplayer lobby */
+.online-entry { margin-top: 12px; }
+.online-toggle-btn, .online-action-btn {
+  width: 100%; border: 1px solid rgba(230,184,76,.55); border-radius: 12px;
+  padding: 11px 12px; color: #fff2cf; font-weight: 800; cursor: pointer;
+  background: linear-gradient(180deg, rgba(27,75,91,.96), rgba(13,38,52,.98));
+}
+.online-toggle-btn:active, .online-action-btn:active { transform: translateY(1px); }
+.online-panel {
+  margin-top: 10px; padding: 12px; border-radius: 14px;
+  background: rgba(9,18,24,.88); border: 1px solid rgba(230,184,76,.35);
+}
+.online-input {
+  display: block; width: 100%; box-sizing: border-box; margin: 5px 0 10px;
+  padding: 11px 12px; border-radius: 10px; border: 1px solid rgba(230,184,76,.42);
+  background: rgba(0,0,0,.55); color: #fff4de; font: inherit; font-size: 14px;
+}
+.online-input:focus { outline: 2px solid rgba(230,184,76,.65); }
+.online-code-input { text-transform: uppercase; letter-spacing: 3px; font-weight: 900; }
+.online-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 8px 0; }
+.online-action-btn.secondary { background: rgba(83,55,20,.95); }
+.online-action-btn:disabled { opacity: .45; cursor: not-allowed; }
+.online-status { margin-top: 8px; color: rgba(255,240,205,.82); font-size: 11px; line-height: 1.4; overflow-wrap: anywhere; }
+.online-room-lobby { margin-top: 12px; padding-top: 10px; border-top: 1px solid rgba(230,184,76,.25); }
+.online-room-code { text-align: center; color: #ffe082; font-size: 12px; letter-spacing: 1px; }
+.online-room-code strong { display: block; font-size: 27px; letter-spacing: 5px; }
+.online-player-list { display: grid; gap: 6px; margin: 10px 0; }
+.online-player-row { display: flex; justify-content: space-between; gap: 8px; padding: 8px 10px; border-radius: 9px; background: rgba(255,255,255,.06); color: #fff4de; font-size: 12px; }
+.online-player-row .ready { color: #8be0a4; font-weight: 800; }
+.online-player-row .waiting { color: #f2c56b; }
+.online-leave-btn { width: 100%; padding: 9px; margin-top: 5px; border: 1px solid rgba(255,120,100,.35); border-radius: 9px; background: rgba(95,24,18,.55); color: #ffd8cf; }
+@media (max-height: 760px) {
+  .online-panel { padding: 9px; }
+  .online-input { padding: 8px 10px; margin-bottom: 7px; }
+  .online-actions { margin: 6px 0; }
+}
+
+
+/* Persistent player account and profile */
+.account-entry { margin-top: 10px; }
+.account-toggle { background: linear-gradient(180deg, rgba(74,35,105,.96), rgba(35,18,58,.98)); }
+.account-panel { margin-top: 10px; padding: 12px; border-radius: 14px; background: rgba(9,18,24,.9); border: 1px solid rgba(150,105,220,.4); }
+.account-intro { color: rgba(255,240,220,.78); font-size: 11px; line-height: 1.45; }
+.google-login-btn { background: linear-gradient(90deg,#365fc8,#6246a8); }
+.account-or { text-align: center; color: rgba(255,240,205,.55); font-size: 10px; letter-spacing: 2px; margin: 12px 0; }
+.account-profile-head { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; min-width: 0; }
+.account-profile-head > div { display: grid; gap: 3px; min-width: 0; }
+.account-profile-head strong { color: #fff2cf; font-size: 16px; overflow-wrap: anywhere; }
+.account-profile-head small { color: rgba(255,240,205,.65); font-size: 10px; overflow-wrap: anywhere; }
+.account-avatar-preview { width: 64px; height: 64px; border-radius: 18px; object-fit: cover; border: 2px solid #e6b84c; background: #182235; }
+.avatar-preset-grid { display: grid; grid-template-columns: repeat(6,minmax(0,1fr)); gap: 7px; margin: 8px 0 14px; }
+.avatar-preset { min-width: 0; aspect-ratio: 1; border: 1px solid rgba(230,184,76,.28); border-radius: 11px; background: rgba(255,255,255,.06); font-size: 23px; cursor: pointer; }
+.avatar-preset.active { border: 2px solid #ffe082; background: rgba(230,184,76,.18); box-shadow: 0 0 12px rgba(230,184,76,.2); }
+#account-avatar-upload { font-size: 11px; padding: 8px; }
+@media (max-width: 420px) { .avatar-preset-grid { grid-template-columns: repeat(4,minmax(0,1fr)); } }
+
+
+.online-player-identity { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.online-player-avatar { width: 28px; height: 28px; flex: 0 0 28px; border-radius: 9px; object-fit: cover; border: 1px solid rgba(230,184,76,.45); }
+.online-player-avatar-preset { display: grid; place-items: center; background: linear-gradient(135deg,#04a9d2,#633bd1); font-size: 17px; }
+
+#app.online-viewer .side-throw-btn { display:none !important; }
+#app.online-viewer #btn-throw-0:not(.hidden) { display:inline-flex !important; bottom:calc(max(12px, env(safe-area-inset-bottom)) + 64px); top:auto; left:50%; right:auto; transform:translateX(-50%); animation:onlineThrowPulse 1.1s ease-in-out infinite; rotate:0deg; }
+@keyframes onlineThrowPulse { 0%,100% { scale:1; } 50% { scale:1.035; } }
+.hud-icon-btn,.hud-chip { min-height:40px; }
+.hud-icon-btn { min-width:40px; width:40px; }

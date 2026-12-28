@@ -1,0 +1,30 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "esto-chomal-multiplayer-staging",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-28",
+  "observability": {
+    "enabled": true,
+    "traces": { "enabled": true }
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "esto-chomal-accounts-staging",
+      "database_id": "4594f514-75d0-47ae-bf0f-6fa5520b434a",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "durable_objects": {
+    "bindings": [
+      { "name": "GAME_ROOMS", "class_name": "GameRoom" }
+    ]
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["GameRoom"] }
+  ],
+  "vars": {
+    "ALLOWED_ORIGINS": "https://multiplayer-dev.esto-chomal-game.pages.dev",
+    "GOOGLE_CLIENT_ID": ""
+  }
+}
