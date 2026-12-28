@@ -526,7 +526,8 @@ function attachOnlineClient(client) {
   client.addEventListener('game_state', (event) => syncOnlineGame(event.detail));
   client.addEventListener('error', (event) => {
     onlineAutoRollKey = null;
-    setOnlineStatus(event.detail.message || event.detail.code || 'Server error');
+    if (event.detail.code === 'RECONNECT_EXPIRED') setOnlineStatus('Reconnect window expired. This seat can no longer reconnect.');
+    else setOnlineStatus(event.detail.message || event.detail.code || 'Server error');
   });
   client.addEventListener('connectionerror', () => setOnlineStatus('Connection interrupted. Reconnecting...'));
   client.addEventListener('reconnecting', (event) => setOnlineStatus('Connection lost. Reconnecting (attempt ' + event.detail.attempt + ')...'));
