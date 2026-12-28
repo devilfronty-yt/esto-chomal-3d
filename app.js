@@ -400,7 +400,8 @@ function renderOnlineLobby(snapshot) {
   el.onlineRoomCodeDisplay.textContent = snapshot.roomCode || "------";
   el.onlinePlayerList.replaceChildren();
   const players = snapshot.players || [];
-  players.forEach((player, index) => {
+  const hostPlayerId = snapshot.hostPlayerId || players[0]?.player_id || null;
+  players.forEach((player) => {
     const row = document.createElement('div');
     row.className = 'online-player-row';
     const identity = document.createElement("div");
@@ -419,7 +420,7 @@ function renderOnlineLobby(snapshot) {
       identity.append(avatar);
     }
     const name = document.createElement("span");
-    name.textContent = `${player.display_name}${index === 0 ? " · HOST" : ""}`;
+    name.textContent = `${player.display_name}${player.player_id === hostPlayerId ? " · HOST" : ""}`;
     identity.append(name);
     const state = document.createElement('span');
     state.className = player.ready ? 'ready' : 'waiting';
@@ -428,7 +429,7 @@ function renderOnlineLobby(snapshot) {
     el.onlinePlayerList.append(row);
   });
   const me = players.find((player) => player.player_id === onlinePlayerId);
-  const isHost = players[0]?.player_id === onlinePlayerId;
+  const isHost = hostPlayerId === onlinePlayerId;
   el.btnOnlineReady.textContent = me?.ready ? "Cancel Ready" : "I'm Ready";
   // The Worker requires every occupied seat to be ready before the host can start.
   const allReady = players.length >= 2 && players.every((player) => player.ready);
