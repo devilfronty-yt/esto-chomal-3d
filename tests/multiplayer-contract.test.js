@@ -141,3 +141,10 @@ test("WebGL canvas uses an opaque clear surface for mobile WebViews", async () =
  assert.ok(scene.includes("alpha: false"));
  assert.ok(scene.includes("this.scene.background = new THREE.Color(0x140c08)"));
 });
+
+
+test("online throw button ignores local side-button seat ID while preserving local ownership checks", async () => {
+ const app = await readFile(new URL("../app.js", import.meta.url), "utf8");
+ assert.match(app, /game\.currentPlayer\.isAI \|\| \(!onlineMode && game\.currentPlayer\.id !== Number\(pid\)\)/);
+ assert.match(app, /onlineMode && \(!isOnlinePlayersTurn\(\) \|\| onlineActionPending\)/);
+});
