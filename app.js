@@ -20,6 +20,8 @@ let onlinePlayerId = null;
 let onlineRoomSnapshot = null;
 let onlineActionPending = false;
 let onlineAutoRollTimer = null;
+let onlineSyncGeneration = 0;
+let onlineLatestRevision = -1;
 const STAGING_MULTIPLAYER_API = "https://esto-chomal-multiplayer-staging.nb858516.workers.dev";
 
 const el = {
@@ -157,7 +159,8 @@ function updateHUD() {
   const isMyOnlineTurn = isOnlinePlayersTurn();
   const canThrowHuman = game.phase === 'THROW' && !cp.isAI && isMyOnlineTurn;
 for (const [pid, btn] of Object.entries(el.sideThrowBtns)) {
-    const isThisTurn = canThrowHuman && Number(pid) === cp.id;
+    const targetSeat = onlineMode ? 0 : cp.id;
+    const isThisTurn = canThrowHuman && Number(pid) === targetSeat;
     btn.classList.toggle('hidden', !isThisTurn);
     btn.disabled = !isThisTurn;
   }
@@ -207,6 +210,10 @@ function startNewGame() {
   config.powerTiles = el.optPowerTiles.checked;
 
   game = new ChomalGame(config);
+  onlineLatestRevision = -1;
+  onlineSyncGeneration += 1;
+  scene3d.setViewerSeat(0);
+  document.getElementById('app')?.classList.remove('online-viewer');
   scene3d.refreshPowerTiles(config.powerTiles);
   scene3d.syncTokens(game);
   scene3d.setHighlights(-1, []);
@@ -497,11 +504,17 @@ function renderOnlineLobby(snapshot) {
 async function syncOnlineGame(packet) {
   const snapshot = packet.snapshot;
   if (!snapshot?.state?.game) return;
+  const incomingRevision = Number(snapshot.state.revision ?? 0);
+  if (incomingRevision <= onlineLatestRevision) return;
+  const generation = ++onlineSyncGeneration;
+  const previousRevision = onlineLatestRevision;
+  const skipAnimation = document.hidden || (previousRevision >= 0 && incomingRevision > previousRevision + 1);
+  onlineLatestRevision = incomingRevision;
   const event = packet.event;
-  if (event?.type === 'rolled' && event.roll?.faces) {
+  if (!skipAnimation && event?.type === 'rolled' && event.roll?.faces) {
     await scene3d.animateCowrieThrow(event.roll.faces);
   }
-  if (event?.type === 'moved' && event.result) {
+  if (!skipAnimation && event?.type === 'moved' && event.result) {
     const move = event.result;
     const movingPlayer = game?.players.find((p) => p.id === game.currentPlayer.id);
     if (movingPlayer && Array.isArray(move.movedIds)) {
@@ -509,8 +522,14 @@ async function syncOnlineGame(packet) {
     }
     scene3d.hideCowries();
   }
+  if (generation !== onlineSyncGeneration) return;
   onlineActionPending = false;
   onlineRoomSnapshot = snapshot;
+  if (onlineMode) {
+    const seat = Object.entries(snapshot.state.playerSeats || {}).find(([, pid]) => pid === onlinePlayerId)?.[0];
+    scene3d.setViewerSeat(seat !== undefined ? Number(seat) : 0);
+    document.getElementById('app')?.classList.add('online-viewer');
+  }
   game = ChomalGame.fromJSON(snapshot.state.game);
   config.mode = 'online';
   scene3d.refreshPowerTiles(game.powerTiles);
@@ -1028,4 +1047,18 @@ async function runOpeningSequence() {
 applyLang();
 restoreOnlineRoomSession();
 runOpeningSequence();
-window.__testBomb = triggerBombCelebration;
+const debugMode = new URLSearchParams(location.search).get('debug') === '1';
+el.btnTestBomb?.classList.toggle('hidden', !debugMode);
+window.__testBomb = debugMode ? triggerBombCelebration : undefined;
+
+document.addEventListener('visibilitychange', async () => {
+  if (document.hidden || !onlineMode || !onlineClient) return;
+  try {
+    const snapshot = await onlineClient.getSnapshot();
+    const revision = Number(snapshot?.state?.revision ?? -1);
+    if (revision > onlineLatestRevision) {
+      onlineClient.snapshot = snapshot;
+      syncOnlineGame({ snapshot });
+    }
+  } catch (error) { setOnlineStatus(error.message || 'Room refresh failed.'); }
+});

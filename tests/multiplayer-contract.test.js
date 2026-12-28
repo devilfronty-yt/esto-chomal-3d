@@ -101,3 +101,24 @@ test("online action lock remains active until server event animation finishes", 
   assert.ok(sync.indexOf("await scene3d.animateCowrieThrow") < sync.indexOf("onlineActionPending = false;"));
   assert.ok(sync.indexOf("await Promise.all(move.movedIds") < sync.indexOf("onlineActionPending = false;"));
 });
+
+
+test("online sync rejects stale revisions and refreshes snapshots on foreground", async () => {
+ const app = await readFile(new URL("../app.js", import.meta.url), "utf8");
+ assert.match(app, /incomingRevision <= onlineLatestRevision/);
+ assert.match(app, /document\\.addEventListener\\('visibilitychange'/);
+ assert.match(app, /onlineClient\\.getSnapshot\\(\\)/);
+});
+
+test("online player view uses seat orientation and bottom throw control", async () => {
+ const app = await readFile(new URL("../app.js", import.meta.url), "utf8");
+ const scene = await readFile(new URL("../js/scene-3d.js", import.meta.url), "utf8");
+ assert.match(scene, /setViewerSeat\\(seatId\\)/);
+ assert.match(app, /scene3d\\.setViewerSeat\\(seat !== undefined \\? Number\\(seat\\) : 0\\)/);
+ assert.match(app, /onlineMode \\? 0 : cp\\.id/);
+});
+
+test("developer bomb control is debug-only", async () => {
+ const app = await readFile(new URL("../app.js", import.meta.url), "utf8");
+ assert.match(app, /get\\('debug'\\) === '1'/);
+});

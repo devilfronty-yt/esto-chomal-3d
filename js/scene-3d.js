@@ -482,6 +482,11 @@ export class Scene3D {
     return new THREE.CanvasTexture(cv);
   }
 
+  setViewerSeat(seatId) {
+    const angles = { 0: 0, 1: -Math.PI / 2, 2: Math.PI, 3: Math.PI / 2 };
+    this.boardGroup.rotation.y = angles[seatId] ?? 0;
+  }
+
   buildBoard() {
     this.boardGroup = new THREE.Group();
     this.scene.add(this.boardGroup);
