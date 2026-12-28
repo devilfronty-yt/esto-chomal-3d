@@ -62,3 +62,11 @@ test("invalid credentials cannot be persisted", () => {
   assert.throws(() => saveOnlineRoomSession({ ...validSession, roomCode: "bad" }, storage), TypeError);
   assert.equal(loadOnlineRoomSession(storage), null);
 });
+
+test("plain HTTP is permitted only for loopback browser-test origins", () => {
+  const storage = createStorage();
+  saveOnlineRoomSession({ ...validSession, apiBase: "http://127.0.0.1:8787" }, storage);
+  expectSession = loadOnlineRoomSession(storage);
+  assert.equal(expectSession.apiBase, "http://127.0.0.1:8787");
+  assert.throws(() => saveOnlineRoomSession({ ...validSession, apiBase: "http://game.example" }, storage), TypeError);
+});
