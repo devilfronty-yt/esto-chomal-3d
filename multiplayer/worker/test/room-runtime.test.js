@@ -190,7 +190,24 @@ describe("two-player WebSocket match flow", () => {
     const movedPlayer = movePacketOne.snapshot.state.game.players.find((player) => player.id === currentSeat);
     expect(movedPlayer.tokens[movedTokenId].step).toBeGreaterThan(0);
 
-    one.socket.close(1000, "test complete");
-    two.socket.close(1000, "test complete");
+    const peerSocket = activeSocket === one.socket ? two.socket : one.socket;
+    const activeToken = activePlayerId === playerOne.playerId ? playerOne.token : playerTwo.token;
+    const offlinePresence = nextPacket(peerSocket, "presence_update", (packet) =>
+      packet.snapshot.players.some((player) => player.player_id === activePlayerId && player.connectionStatus === "reconnecting")
+    );
+    activeSocket.close(1001, "simulate network interruption");
+    await offlinePresence;
+
+    const reconnected = await connectRoomPlayer(roomCode, activeToken);
+    expect(reconnected.packet.playerId).toBe(activePlayerId);
+    expect(reconnected.packet.reconnected).toBe(true);
+    const onlinePresence = nextPacket(peerSocket, "presence_update", (packet) =>
+      packet.snapshot.players.some((player) => player.player_id === activePlayerId && player.connectionStatus === "online")
+    );
+    // Authentication's presence broadcast is sent immediately after its auth acknowledgement.
+    await onlinePresence;
+
+    reconnected.socket.close(1000, "test complete");
+    peerSocket.close(1000, "test complete");
   });
 });
