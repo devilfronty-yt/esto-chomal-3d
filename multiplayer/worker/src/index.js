@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { ChomalGame } from "../../../js/game-logic.js";
 
-const JSON_HEADERS = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" };
+const JSON_HEADERS = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer" };
 const ROOM_CODE = /^[A-Z0-9]{6}$/;
 const MAX_PLAYERS = 4;
 const MAX_ROOM_SOCKETS = 16;
