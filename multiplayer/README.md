@@ -6,7 +6,10 @@ This directory is an isolated Cloudflare Worker + Durable Object backend. It is 
 
 - Room creation with 2–4 player capacity.
 - Six-character room codes.
-- Join lobby with a one-time random reconnect token.
+- Join lobby with a one-time random reconnect token and a 60-second reconnect grace period.
+- Automatic client reconnect with bounded exponential backoff.
+- Server-side reconnect expiry tracked by Durable Object alarms; expired seats remain reserved for the current match but cannot re-authenticate.
+- Game actions require unique action IDs and the current room revision; duplicate and stale actions are rejected.
 - Durable Object SQLite persistence for room and lobby state.
 - Hibernatable WebSocket connections.
 - Authenticated lobby snapshots and ready-state updates; the host can start only after every joined player is ready.
@@ -22,6 +25,7 @@ This directory is an isolated Cloudflare Worker + Durable Object backend. It is 
 - `POST /api/rooms/:CODE/join` — JSON: `{"displayName":"Guest"}`
 - `GET /api/rooms/:CODE` — public lobby snapshot containing player IDs, display names, join times, ready flags and avatar presets only; account IDs and private avatar storage keys are not exposed.
 - `GET /api/rooms/:CODE/ws` — WebSocket; first frame must be `{"type":"auth","token":"..."}`
+- Game-action packets include `actionId` and `expectedRevision`; the server rejects duplicate IDs (`DUPLICATE_ACTION`) and stale revisions (`STALE_REVISION`).
 - Authenticated WebSocket messages: `{"type":"ping"}`, `{"type":"ready","ready":true|false}`, `{"type":"start_game"}` (host only; all joined players must be ready), `{"type":"game_action","action":{"type":"roll"}}`, and `{"type":"game_action","action":{"type":"move","tokenId":0,"pair":false}}`.
 
 The join response contains a bearer-like reconnect token. Store it only in session storage on the client; never put it in URLs, analytics, or logs. The token is stored hashed in Durable Object SQLite.
@@ -34,7 +38,7 @@ Bind a SQLite-backed Durable Object namespace named `GAME_ROOMS` to the exported
 
 - Add per-IP and per-room rate limits before public launch.
 - Add abuse controls and room expiry/cleanup alarms.
-- Add reconnect-token rotation/revocation and guest identity policy.
+- Add reconnect-token rotation/revocation and guest identity policy; the current 60-second grace does not yet implement host migration or automatic seat reassignment.
 - Enforce room host ownership and lobby start rules.
 - Add robust integration tests for the Durable Object, including simultaneous joins, capacity races, invalid tokens, reconnect, WebSocket hibernation and malicious packets.
 - Verify rule parity for every special-case sequence before public matchmaking.
