@@ -19,6 +19,7 @@ jobs:
           node --experimental-default-type=module --check app.js
           node --experimental-default-type=module --check multiplayer/client.js
           node --experimental-default-type=module --check multiplayer/worker/src/index.js
+          node --check tests/load/room-load.mjs
       - name: Test game logic
         run: node --experimental-default-type=module --test tests/*.test.js
       - name: Test Cloudflare Worker and Durable Object runtime
@@ -26,6 +27,9 @@ jobs:
         run: |
           npm install --legacy-peer-deps --no-audit --no-fund
           npx vitest run --config vitest.config.js
+      - name: Run bounded local-only multiplayer WebSocket load smoke test
+        working-directory: multiplayer/worker
+        run: npm run test:load -- --rooms=10 --players=4
 
       - name: Install Playwright browser test dependencies
         working-directory: tests/browser
