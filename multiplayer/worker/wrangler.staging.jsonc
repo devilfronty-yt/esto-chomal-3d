@@ -11,7 +11,7 @@
     {
       "binding": "DB",
       "database_name": "esto-chomal-accounts-staging",
-      "database_id": "REPLACE_WITH_STAGING_D1_DATABASE_ID",
+      "database_id": "4594f514-75d0-47ae-bf0f-6fa5520b434a",
       "migrations_dir": "migrations"
     }
   ],
